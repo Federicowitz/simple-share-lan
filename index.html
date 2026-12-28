@@ -85,6 +85,16 @@
         .hidden { display: none !important; }
         .btn-link { color: var(--accent); text-decoration: underline; cursor: pointer; margin-top: 10px; display: inline-block; }
         @keyframes slideIn { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }
+        #notice { text-align:center; color:#bfdbfe; margin-bottom:12px; }
+        #notice:empty {display:none}
+        #own {display:block; font-size:2rem; letter-spacing:.18em; margin:4px 0}
+        #join {border-top:1px solid var(--border); margin-top:18px; padding-top:16px; text-align:center}
+        #join div {display:flex; gap:8px; margin:10px auto 0; max-width:320px}
+        button, #code {border-radius:10px; padding:12px; font:inherit; color:white; border:1px solid var(--border)}
+        button {cursor:pointer; background:#2563eb; font-weight:600}
+        #code {min-width:0; width:100%; text-align:center; letter-spacing:.2em; background:var(--bg)}
+        #end {display:block; margin:16px auto; background:var(--card)}
+        #qr-canvas {max-width:100%; height:auto!important}
     </style>
 </head>
 <body>
@@ -98,24 +108,27 @@
 
 <div class="main-content">
 
-    <!-- SETUP AREA -->
+    <div id="notice" role="status"></div>
     <div id="panel-setup" class="card">
         <div id="host-mode">
             <div style="text-align:center;">
                 <canvas id="qr-canvas" style="display:none; margin: 0 auto; border: 5px solid white; border-radius: 8px;"></canvas>
-                <div id="loading-txt" style="color:#94a3b8; margin: 20px 0;">Creating local network...</div>
+                <div id="loading-txt" style="color:#94a3b8; margin: 20px 0;">Preparazione del codice…</div>
                 
                 <div id="link-box" class="hidden">
-                    <div style="margin-bottom:5px; color:#cbd5e1; font-size:0.9rem">Scan QR or share link</div>
-                    <span class="btn-link" onclick="copyLink()">Copia Direct Link</span>
+                    <div style="margin-bottom:5px; color:#cbd5e1; font-size:0.9rem">Il tuo codice<strong id="own"></strong>Scansiona il QR o condividi il codice</div>
+                    <span class="btn-link" onclick="copyLink()">Copia link diretto</span>
                 </div>
             </div>
         </div>
 
-        <div id="guest-mode" class="hidden" style="text-align:center; padding:20px;">
-            <h3>🔗 Connecting..</h3>
-            <p style="color:#94a3b8">Don't leave this page unless you have finished</p>
-        </div>
+        <form id="join">
+            <label for="code">Codice dell’altro dispositivo</label>
+            <div>
+                <input id="code" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" placeholder="0000" required autocomplete="off">
+                <button>Collegati</button>
+            </div>
+        </form>
     </div>
 
     <!-- TRANSFER AREA -->
@@ -143,9 +156,8 @@
         <div id="file-list"></div>
     </div>
 
+    <button id="end" class="hidden">Termina sessione</button>
 </div>
-
-
 
 <template id="tpl-file">
     <div class="file-item">
@@ -178,70 +190,236 @@
     // Cambio Chunk Size al volo
     els.chunkSel.addEventListener('change', (e) => state.chunkSize = parseInt(e.target.value));
 
-    // INIT
-    const urlParams = new URLSearchParams(window.location.search);
-    const targetId = urlParams.get('connectTo');
-
-    if (targetId) {
-        document.getElementById('host-mode').classList.add('hidden');
-        document.getElementById('guest-mode').classList.remove('hidden');
-        initPeer(targetId);
-    } else {
-        initPeer(null);
+    const byId = id => document.getElementById(id);
+    const randomKey = () => Array.from(crypto.getRandomValues(new Uint8Array(16)),
+        n => n.toString(16).padStart(2, '0')).join('');
+    const newCode = () => String(crypto.getRandomValues(new Uint32Array(1))[0] % 10000).padStart(4,'0');
+    const storageKey = 'simple-share-pair-v1';
+    const target = new URLSearchParams(location.search).get('connectTo');
+    let pair;
+    try { pair = JSON.parse(sessionStorage.getItem(storageKey)); } catch {}
+    pair ||= { id: newCode(), key: randomKey() };
+    let pending = null, retry, deadline, probe, lock;
+    let message = '';
+    function save() {
+        try { sessionStorage.setItem(storageKey, JSON.stringify(pair)); } catch {}
     }
-
-    function initPeer(connectTo) {
-        const myId = Math.random().toString(36).substr(2, 5).toUpperCase();
-        try { state.peer = new Peer(myId, { config: PEER_CONFIG }); } catch(e){}
-
-        state.peer.on('open', (id) => {
-            if (!connectTo) {
-                // Host
-                const url = window.location.href.split('?')[0] + '?connectTo=' + id;
-                QRCode.toCanvas(els.qr, url, { width: 220, margin: 2, color: { dark: "#000", light: "#FFF" } }, () => {
-                    els.qr.style.display = 'block';
-                    document.getElementById('loading-txt').style.display = 'none';
-                    const linkBox = document.getElementById('link-box');
-                    linkBox.classList.remove('hidden');
-                    linkBox.dataset.link = url;
-                });
-            } else {
-                // Guest
-                const c = state.peer.connect(connectTo, { reliable: true });
-                setupConn(c);
+    function render() {
+        const ready = !!state.conn;
+        const waiting = !ready && !!(pair.target || pair.partner);
+        byId('panel-setup').classList.toggle('hidden', ready || waiting);
+        byId('panel-transfer').classList.toggle('hidden', !ready);
+        byId('end').classList.toggle('hidden', !ready && !waiting);
+        els.fileInput.disabled = !ready;
+        els.status.innerText = ready ? '🚀' : waiting ? '⏳' : '📡';
+        byId('notice').textContent = ready ? '' : message || (pair.partner ?
+            'Riconnessione in corso… Riapri la stessa scheda sull’altro dispositivo.' :
+            waiting ? 'Connessione in corso…' : '');
+    }
+    function reset(info = '') {
+        const p = state.peer;
+        state.peer = null;
+        drop();
+        p?.destroy();
+        pair = { id: newCode(), key: randomKey() };
+        message = info;
+        history.replaceState(null, '', location.pathname);
+        els.fileList.replaceChildren();
+        byId('code').value = '';
+        start();
+    }
+    function join(id) {
+        if (pair.partner || pair.target || state.conn || pending) return;
+        if (id === pair.id && state.peer) {
+            byId('notice').textContent = 'Inserisci il codice dell’altro dispositivo.';
+            return;
+        }
+        const old = state.peer;
+        state.peer = null;
+        old?.destroy();
+        pair = { id: randomKey(), target: id, key: randomKey() };
+        message = '';
+        start();
+    }
+    byId('join').onsubmit = e => {
+        e.preventDefault();
+        const code = byId('code').value;
+        if (/^[0-9]{4}$/.test(code)) join(code);
+    };
+    byId('end').onclick = () => {
+        state.conn?.send({type:'END'});
+        setTimeout(() => reset(), 100);
+    };
+    function invite() {
+        const url = location.origin + location.pathname + '?connectTo=' + pair.id;
+        byId('own').textContent = pair.id;
+        byId('link-box').dataset.link = url;
+        byId('link-box').classList.remove('hidden');
+        byId('loading-txt').hidden = true;
+        if (window.QRCode) QRCode.toCanvas(els.qr, url, {width:190, margin:2}, err => {
+            if (!err) els.qr.style.display = 'block';
+        });
+    }
+    function schedule() {
+        clearTimeout(retry);
+        retry = setTimeout(check, 2500);
+    }
+    function start() {
+        clearTimeout(retry);
+        save();
+        render();
+        byId('loading-txt').hidden = false;
+        byId('link-box').classList.add('hidden');
+        els.qr.style.display = 'none';
+        const peer = state.peer = new Peer(pair.id, {config: PEER_CONFIG});
+        peer.on('open', () => {
+            if (peer !== state.peer) return;
+            if (!pair.target && !pair.partner) invite();
+            if (pair.target) check();
+        });
+        peer.on('connection', c => {
+            if (peer !== state.peer || pair.target || pending || state.conn) {
+                c.on('open', () => { c.send({type:'BUSY'}); setTimeout(()=>c.close(), 300); });
+                c.on('error', () => c.close());
+                return;
             }
+            setup(c);
         });
-
-        state.peer.on('connection', setupConn);
-        state.peer.on('error', err => {
-            console.log("Peer:", err.type);
-            if(err.type === 'network' || err.type === 'disconnected') els.status.innerText = "⚠️";
+        peer.on('disconnected', () => { if (peer === state.peer) schedule(); });
+        peer.on('error', err => {
+            if (peer !== state.peer) return;
+            if (err.type === 'unavailable-id' && !pair.partner && !pair.target) return reset(message);
+            if (err.type === 'peer-unavailable' && pair.target && !pair.partner)
+                return reset('Codice non disponibile. Controlla il codice e riprova.');
+            if (!state.conn && !pair.partner) {
+                message = 'Connessione non riuscita. Nuovo tentativo in corso…';
+                render();
+            }
+            schedule();
         });
     }
-
-    function setupConn(c) {
-        state.conn = c;
+    function check() {
+        const p = state.peer;
+        if (!p || !navigator.onLine) return;
+        if (p.destroyed) {
+            if (state.conn || pending) drop();
+            return start();
+        }
+        if (p.disconnected) {
+            try { p.reconnect(); } catch {}
+            schedule();
+        } else if (p.open && pair.target && !state.conn && !pending) {
+            setup(p.connect(pair.target, {reliable:true}));
+        }
+        if (state.conn && !probe && state.conn.dataChannel.bufferedAmount === 0) {
+            const c = state.conn;
+            probe = setTimeout(() => lost(c), 12000);
+            c.send({type:'PING'});
+        }
+    }
+    function drop() {
+        clearTimeout(deadline);
+        clearTimeout(probe);
+        clearTimeout(retry);
+        probe = null;
+        const c = state.conn || pending;
+        state.conn = pending = null;
+        c?.close();
+        lock?.release().catch(()=>{});
+        lock = null;
+        for (const [id,s] of Object.entries(streams)) {
+            s.writer.abort().catch(()=>{});
+            finalizeUI(s.ui, 'Interrotto · reinvia il file', false);
+            delete streams[id];
+        }
+    }
+    function lost(c) {
+        if (c !== state.conn && c !== pending) return;
+        drop();
+        if (pair.target && !pair.partner) return reset('Connessione non riuscita. Verifica il codice e riprova.');
+        render();
+        schedule();
+    }
+    async function wake() {
+        if (!navigator.wakeLock || !state.conn || document.hidden || (lock && !lock.released)) return;
+        try { lock = await navigator.wakeLock.request('screen'); } catch {}
+    }
+    function setup(c) {
+        pending = c;
+        deadline = setTimeout(() => lost(c), 15000);
+        c.on('close', () => lost(c));
+        c.on('error', () => lost(c));
         c.on('open', () => {
-            document.getElementById('panel-setup').classList.add('hidden');
-            document.getElementById('panel-transfer').classList.remove('hidden');
-            els.status.innerText = "🚀";
-            if('wakeLock' in navigator) navigator.wakeLock.request('screen').catch(()=>{});
+            if (pending === c && !pair.target) c.send({type:'HELLO', key:pair.key});
         });
-        c.on('data', handleData);
-        c.on('close', () => { els.status.innerText = "❌"; alert("Disconnesso"); });
+        c.on('data', d => {
+            if (state.conn === c) {
+                clearTimeout(probe);
+                probe = null;
+                if (d.type === 'PING') c.send({type:'PONG'});
+                else if (d.type === 'END') reset('Sessione terminata.');
+                else handleData(d);
+                return;
+            }
+            if (pending !== c) return;
+            if (pair.target && d.type === 'BUSY') {
+                if (!pair.partner) return reset('Dispositivo già collegato.');
+                return lost(c);
+            }
+            if (pair.target && d.type === 'HELLO') {
+                if (pair.partner && pair.partner !== d.key) return reset('Sessione scaduta. Ricollega i dispositivi.');
+                c.hostKey = d.key;
+                c.send({type:'JOIN', key:pair.key});
+                return;
+            }
+            if (!pair.target && d.type === 'JOIN' && /^[a-f0-9]{32}$/.test(d.key)) {
+                if (pair.partner && pair.partner !== d.key) {
+                    c.send({type:'BUSY'});
+                    setTimeout(()=>lost(c), 200);
+                    return;
+                }
+                pair.partner = d.key;
+                c.send({type:'ACCEPT'});
+            } else if (pair.target && d.type === 'ACCEPT' && c.hostKey) {
+                pair.partner = c.hostKey;
+                history.replaceState(null, '', location.pathname);
+            } else return lost(c);
+            save();
+            clearTimeout(deadline);
+            pending = null;
+            state.conn = c;
+            message = '';
+            render();
+            wake();
+        });
     }
-
+    function resume() {
+        if (document.hidden) return;
+        clearTimeout(probe);
+        probe = null;
+        check();
+        wake();
+    }
+    document.addEventListener('visibilitychange', resume);
+    window.addEventListener('pageshow', resume);
+    window.addEventListener('online', resume);
+    setInterval(() => { if (!document.hidden && state.conn) check(); }, 6000);
     // --- SENDER ---
     els.fileInput.addEventListener('change', async (e) => {
         const files = Array.from(e.target.files);
-        if(!state.conn || !state.conn.open) return alert("Non connesso!");
-
+        const conn = state.conn;
+        els.fileInput.value = '';
+        if (!conn?.open) return;
+        function ensureConnected() {
+            if (state.conn !== conn || !conn.open) throw new Error('Disconnected');
+        }
         for (const file of files) {
             const ui = createLogUI(file.name, 'sending');
             const fileId = Math.random().toString(36).substr(2);
             const CHUNK = state.chunkSize;
 
-            state.conn.send({ type: 'HEAD', id: fileId, name: file.name, size: file.size });
+            if (state.conn !== conn) break;
+            conn.send({ type: 'HEAD', id: fileId, name: file.name, size: file.size });
 
             let offset = 0;
             const startTime = Date.now();
@@ -250,28 +428,30 @@
 
             try {
                 while (offset < file.size) {
-                    if (state.conn.dataChannel.bufferedAmount > BUFFER_MAX) {
+                    if (conn.dataChannel.bufferedAmount > BUFFER_MAX) {
                         ui.meta.innerText = "Attesa rete...";
-                        while (state.conn.dataChannel.bufferedAmount > BUFFER_LOW) {
+                        while (conn.dataChannel.bufferedAmount > BUFFER_LOW) {
                             await new Promise(r => setTimeout(r, 10));
+                            ensureConnected();
                         }
                     }
 
                     const chunk = await file.slice(offset, offset + CHUNK).arrayBuffer();
-                    state.conn.send({ type: 'CHUNK', id: fileId, data: chunk });
+                    ensureConnected();
+                    conn.send({ type: 'CHUNK', id: fileId, data: chunk });
                     offset += chunk.byteLength;
 
                     if (offset % (CHUNK * 5) === 0 || offset >= file.size) updateLogUI(ui, offset, file.size, startTime);
                 }
-                state.conn.send({ type: 'DONE', id: fileId });
+                conn.send({ type: 'DONE', id: fileId });
                 finalizeUI(ui, "Completato", true);
-            } catch (err) { finalizeUI(ui, "Errore", false); }
+            } catch (err) { finalizeUI(ui, "Interrotto · reinvia il file", false); break; }
         }
         els.fileInput.value = '';
     });
 
     // --- RECEIVER ---
-    const streams = {};
+    const streams = Object.create(null);
     function handleData(d) {
         if (d.type === 'HEAD') {
             const ui = createLogUI(d.name, 'receiving');
@@ -322,8 +502,12 @@
 
     function copyLink() {
         const link = document.getElementById('link-box').dataset.link;
-        if(link) navigator.clipboard.writeText(link).then(() => alert("Copiato!"));
+        if (!link) return;
+        if (!navigator.clipboard) return prompt('Copia il link', link);
+        navigator.clipboard.writeText(link).then(() => byId('notice').textContent = 'Link copiato').catch(() => prompt('Copia il link', link));
     }
+    if (target && !pair.partner && !pair.target && /^[a-zA-Z0-9]{4,5}$/.test(target)) join(target);
+    else start();
 </script>
 </body>
 </html>

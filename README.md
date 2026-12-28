@@ -15,8 +15,8 @@ SimpleShare LAN works by establishing a **peer-to-peer connection** between two 
 ### 1. Setting Up
 
 1. Open the SimpleShare LAN webpage on one device.  
-2. The page will generate a **QR code** and a direct link for connecting other devices.  
-3. On the second device, simply scan the QR code or open the link.  
+2. The page will generate a **four-digit code**, a QR code and a direct link for connecting other devices.
+3. On the second device, enter the four-digit code, scan the QR code or open the link.
    - This will automatically open the webpage and establish a connection to the first device.  
 4. It is **indifferent which device opens first**; the connection is fully bidirectional.
 
@@ -25,6 +25,10 @@ SimpleShare LAN works by establishing a **peer-to-peer connection** between two 
 - Once the QR code or link is used, a **peer-to-peer connection** is established.  
 - The connection status is displayed at the top of the page.  
 - After the connection is established, **files can be sent and received in both directions**, without restriction on which device initiated the transfer.
+
+Only one pair can transfer files at a time. Return to the same tab to reconnect automatically. Pairing survives a reload via session storage. If one tab is permanently closed, select **Termina sessione** on the remaining device and pair again. Resend interrupted files from the beginning.
+
+The code identifies a device and is not a password. Use a trusted network. The default configuration needs internet access for PeerJS signaling and external scripts.
 
 ### 3. Sending and Receiving Files
 

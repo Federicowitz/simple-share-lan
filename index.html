@@ -4,6 +4,116 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SimpleShare LAN</title>
+<script>
+// Local diagnostics only. Never log signaling payloads, identifiers, SDP or filenames.
+const diag = (() => {
+    const lines=[];
+    let failures=0, view, count, timer;
+    function paint(){
+        timer=null;
+        if(!view) return;
+        count.textContent=failures ? ' · '+failures+(failures===1?' errore':' errori') : '';
+        view.value=report();
+        view.scrollTop=view.scrollHeight;
+    }
+    function report(){
+        return ['SimpleShare LAN · diagnostica D1',navigator.userAgent.slice(0,200),
+            'Online: '+navigator.onLine+' · HTTPS: '+isSecureContext+' · WebRTC: '+!!window.RTCPeerConnection,
+            'Errori: '+failures,...lines].join('\n');
+    }
+    function log(text,problem=false){
+        if(problem) failures++;
+        lines.push(new Date().toISOString().slice(11,23)+'Z '+(problem?'! ':'')+text);
+        if(!timer) timer=setTimeout(paint,120);
+    }
+    function error(stage,e){
+        // Keep error categories and known causes without copying arbitrary exception text.
+        const kind=[e?.type,e?.name,e?.errorDetail].filter(v=>typeof v==='string' && /^[a-z-]{1,48}$/i.test(v)).join(' ');
+        const reason=String(e?.message || '').match(/ICE connection failed|Could not connect to peer|Could not connect to server|connection closed|network error|not allowed|permission denied|WebRTC is not supported|Failed to execute '[a-z]+' on '[a-z]+'|Failed to fetch|Script error/i);
+        log([stage,kind,reason?.[0]].filter(Boolean).join(' · '),true);
+    }
+    window.addEventListener('error',e=>{
+        if(e.target instanceof HTMLScriptElement) log('Script non caricato: '+(e.target.src.includes('peerjs')?'PeerJS':'QR'),true);
+        else if(e instanceof ErrorEvent) error('JavaScript riga '+e.lineno+':'+e.colno,e.error||e);
+    },true);
+    window.addEventListener('unhandledrejection',e=>error('Promise',e.reason));
+    for(const type of ['online','offline','pageshow','pagehide']) window.addEventListener(type,()=>log(type,type==='offline'));
+    document.addEventListener('visibilitychange',()=>log('Scheda '+document.visibilityState));
+    document.addEventListener('DOMContentLoaded',()=>{
+        view=document.getElementById('diag-text');
+        count=document.getElementById('diag-count');
+        const status=document.getElementById('diag-status');
+        document.getElementById('diag-save').onclick=()=>{
+            const a=document.createElement('a');
+            a.href=URL.createObjectURL(new Blob([report()],{type:'text/plain;charset=utf-8'}));
+            a.download='SimpleShare-'+new Date().toISOString().replace(/[:.]/g,'-')+'.txt';
+            document.body.append(a);
+            a.click();
+            a.remove();
+            setTimeout(()=>URL.revokeObjectURL(a.href),60000);
+        };
+        document.getElementById('diag-copy').onclick=async()=>{
+            paint();
+            try{
+                await navigator.clipboard.writeText(view.value);
+                status.textContent='Registro copiato come testo.';
+            }catch(e){
+                log('Copia alternativa');
+                clearTimeout(timer);
+                paint();
+                view.focus();
+                view.select();
+                view.setSelectionRange(0,view.value.length);
+                let ok=false;
+                try{ok=document.execCommand('copy');}catch{}
+                status.textContent=ok?'Registro copiato come testo.':'Tieni premuto sul report, seleziona tutto e copia.';
+            }
+        };
+        paint();
+    });
+    let sequence=0;
+    function watch(c){
+        const pc=c.peerConnection;
+        const label='#'+(++sequence)+' ';
+        const note=(msg,bad)=>log(label+msg,bad);
+        if(!pc){note('WebRTC non inizializzato',true);return;}
+        let local=0, remote=0;
+        const snapshot=()=>note('ICE '+pc.iceConnectionState+' · RTC '+pc.connectionState+' · '+pc.signalingState+
+            ' · raccolta '+pc.iceGatheringState+' · candidati locali/remoti '+local+'/'+remote+
+            ' · canale '+(c.dataChannel?.readyState||'assente'),pc.iceConnectionState==='failed'||pc.connectionState==='failed');
+        snapshot();
+        for(const type of ['iceconnectionstatechange','connectionstatechange','signalingstatechange','icegatheringstatechange']) pc.addEventListener(type,snapshot);
+        pc.addEventListener('icecandidate',e=>{
+            if(!e.candidate) return snapshot();
+            local++;
+            const a=e.candidate;
+            note('Candidato '+(a.type||'?')+' '+(a.protocol||'?')+' '+(a.address?.endsWith('.local')?'mDNS':'IP o nascosto'));
+        });
+        pc.addEventListener('icecandidateerror',e=>note('ICE errore '+e.errorCode,true));
+        pc.addEventListener('datachannel',e=>channel(e.channel));
+        function channel(dc){
+            note('Canale dati '+dc.readyState);
+            dc.addEventListener('error',e=>error(label+'RTCDataChannel',e.error||e));
+            dc.addEventListener('close',()=>note('Canale chiuso'));
+        }
+        if(c.dataChannel) channel(c.dataChannel);
+        const socket=state.peer.socket;
+        const signal=m=>{
+            if(m?.payload?.connectionId!==c.connectionId) return;
+            if(m.type==='CANDIDATE') remote++;
+            if(['OFFER','ANSWER','CANDIDATE'].includes(m.type)) note('Segnalazione ricevuta '+m.type);
+        };
+        socket?.on?.('message',signal);
+        const clean=()=>socket?.off?.('message',signal);
+        c.on('close',clean);
+        c.on('open',()=>{note('Canale dati aperto');snapshot();});
+        c.diagSnapshot=snapshot;
+        c.diagClean=clean;
+    }
+    log('Avvio · '+new Date().toISOString().slice(0,10)+' · ora UTC');
+    return {log,error,watch};
+})();
+</script>
 <script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/qrcode@1.5.1/build/qrcode.min.js"></script>
 <style>
@@ -92,6 +202,11 @@ button:disabled{opacity:.55;cursor:default}
 #manual{border-top:1px solid var(--line)}
 #mode-note{display:block;text-align:center}
 @media(max-width:440px){details .row{font-size:13px}select{max-width:52%}}
+#diagnostics{max-width:670px;margin:12px auto}
+#diag-text{display:block;width:100%;margin:12px 0;padding:12px;color:var(--ink);background:var(--paper);border:1px solid var(--line);border-radius:14px;font:12px/1.5 monospace;resize:vertical}
+#diag-status{display:block;margin-top:8px}
+#diag-count{color:var(--danger)}
+#diagnostics summary{justify-content:center}
 </style>
 </head>
 <body>
@@ -164,6 +279,14 @@ button:disabled{opacity:.55;cursor:default}
    <small id="mode-note"></small>
   </details>
  </section>
+ <details id="diagnostics">
+  <summary>Diagnostica<span id="diag-count"></span></summary>
+  <small>Il registro parte automaticamente e resta su questo dispositivo fino alla ricarica. Dopo il tentativo copia il report su entrambi i dispositivi.</small>
+  <textarea id="diag-text" rows="8" readonly aria-label="Registro diagnostico" spellcheck="false"></textarea>
+  <button class="primary" id="diag-copy">Copia tutto</button>
+  <button id="diag-save">Scarica .txt</button>
+  <small role="status" id="diag-status"></small>
+ </details>
  <section id="history" class="card hidden">
   <div class="row"><h2>Ricevuti</h2><button id="clear-received">Svuota ricevuti</button></div>
   <div id="receipts" class="hidden">
@@ -207,12 +330,12 @@ button:disabled{opacity:.55;cursor:default}
     const storageKey = 'simple-share-pair-v1';
     const target = new URLSearchParams(location.search).get('connectTo');
     let pair;
-    try { pair = JSON.parse(sessionStorage.getItem(storageKey)); } catch {}
+    try { pair = JSON.parse(sessionStorage.getItem(storageKey)); } catch(e) {diag.error('Lettura sessione',e);}
     pair ||= { id: newCode(), key: randomKey() };
     let pending = null, retry, deadline, probe, lock;
     let message = '';
     function save() {
-        try { sessionStorage.setItem(storageKey, JSON.stringify(pair)); } catch {}
+        try { sessionStorage.setItem(storageKey, JSON.stringify(pair)); } catch(e) {diag.error('Salvataggio sessione',e);}
     }
     function render() {
         const ready = !!state.conn;
@@ -228,6 +351,7 @@ button:disabled{opacity:.55;cursor:default}
             waiting ? 'Connessione in corso…' : '');
     }
     function reset(info = '') {
+        diag.log('Reset '+info,!!info && !info.startsWith('Sessione terminata'));
         const p = state.peer;
         state.peer = null;
         drop();
@@ -242,6 +366,7 @@ button:disabled{opacity:.55;cursor:default}
     function join(id) {
         if (pair.partner || pair.target || state.conn || pending) return;
         if (id === pair.id && state.peer) {
+            diag.log('Codice proprio',true);
             byId('notice').textContent = 'Inserisci il codice dell’altro dispositivo.';
             return;
         }
@@ -268,7 +393,7 @@ button:disabled{opacity:.55;cursor:default}
         byId('link-box').classList.remove('hidden');
         byId('loading-txt').hidden = true;
         if (window.QRCode) QRCode.toCanvas(els.qr, url, {width:360, margin:3, color:{dark:"#101d36",light:"#ffffff"}}, err => {
-            if (!err) els.qr.style.display = 'block';
+            if (!err) els.qr.style.display = 'block'; else diag.error('QR',err);
         });
     }
     function schedule() {
@@ -282,22 +407,40 @@ button:disabled{opacity:.55;cursor:default}
         byId('loading-txt').hidden = false;
         byId('link-box').classList.add('hidden');
         els.qr.style.display = 'none';
-        const peer = state.peer = new Peer(pair.id, {config: PEER_CONFIG});
+        diag.log('Registrazione PeerJS · '+(pair.target?'richiedente':'in ascolto')+(pair.partner?' · ripresa':''));
+        if(!window.Peer || !window.RTCPeerConnection){
+            byId('loading-txt').textContent='Connessione non disponibile. Apri Diagnostica.';
+            diag.log(!window.Peer?'PeerJS non caricato':'WebRTC non disponibile',true);
+            return;
+        }
+        let peer;
+        try { peer = state.peer = new Peer(pair.id, {config: PEER_CONFIG}); }
+        catch(e){
+            diag.error('Avvio PeerJS',e);
+            byId('loading-txt').textContent='Avvio non riuscito. Apri Diagnostica.';
+            return;
+        }
+        peer.socket?.on?.('error',e=>diag.error('WebSocket PeerJS',e));
+        peer.on('close',()=>diag.log('PeerJS chiuso'));
         peer.on('open', () => {
+            diag.log('PeerJS registrato');
             if (peer !== state.peer) return;
             if (!pair.target && !pair.partner) invite();
             if (pair.target) check();
         });
         peer.on('connection', c => {
+            diag.log('Richiesta ricevuta · OFFER');
             if (peer !== state.peer || pair.target || pending || state.conn) {
+                diag.log('Richiesta rifiutata · occupato',true);
                 c.on('open', () => { control(c,{type:'BUSY'}); setTimeout(()=>c.close(), 300); });
-                c.on('error', () => c.close());
+                c.on('error', e => {diag.error('Richiesta rifiutata',e);c.close();});
                 return;
             }
             setup(c);
         });
-        peer.on('disconnected', () => { if (peer === state.peer) schedule(); });
+        peer.on('disconnected', () => { if (peer === state.peer) {diag.log('PeerJS disconnesso',true);schedule();} });
         peer.on('error', err => {
+            diag.error('PeerJS',err);
             if (peer !== state.peer) return;
             if (err.type === 'unavailable-id' && !pair.partner && !pair.target) return reset(message);
             if (err.type === 'peer-unavailable' && pair.target && !pair.partner)
@@ -317,14 +460,15 @@ button:disabled{opacity:.55;cursor:default}
             return start();
         }
         if (p.disconnected) {
-            try { p.reconnect(); } catch {}
+            try { diag.log('Riconnessione PeerJS'); p.reconnect(); } catch(e) {diag.error('Riconnessione',e);}
             schedule();
         } else if (p.open && pair.target && !state.conn && !pending) {
+            diag.log('Richiesta in uscita');
             setup(p.connect(pair.target, {reliable:true,serialization:'raw'}));
         }
         if (state.conn && !probe && state.conn.dataChannel?.bufferedAmount === 0) {
             const c = state.conn;
-            probe = setTimeout(() => lost(c), 30000);
+            probe = setTimeout(() => {diag.log('Timeout PONG 30s',true);lost(c);}, 30000);
             control(c,{type:'PING'});
         }
     }
@@ -335,6 +479,7 @@ button:disabled{opacity:.55;cursor:default}
         probe = null;
         const c = state.conn || pending;
         state.conn = pending = null;
+        c?.diagClean?.();
         c?.close();
         lock?.release().catch(()=>{});
         lock = null;
@@ -342,6 +487,8 @@ button:disabled{opacity:.55;cursor:default}
     }
     function lost(c) {
         if (c !== state.conn && c !== pending) return;
+        diag.log(c===pending?'Collegamento non completato':'Canale interrotto',true);
+        c.diagSnapshot?.();
         drop();
         if (pair.target && !pair.partner) return reset('Connessione non riuscita. Verifica il codice e riprova.');
         render();
@@ -349,21 +496,25 @@ button:disabled{opacity:.55;cursor:default}
     }
     async function wake() {
         if (!navigator.wakeLock || !state.conn || document.hidden || (lock && !lock.released)) return;
-        try { lock = await navigator.wakeLock.request('screen'); } catch {}
+        try { lock = await navigator.wakeLock.request('screen'); } catch(e) {diag.error('Blocco schermo',e);}
     }
     function setup(c) {
+        if(!c){diag.log('PeerJS non ha creato il canale',true);schedule();return;}
         pending = c;
-        deadline = setTimeout(() => lost(c), 15000);
+        try{diag.watch(c);}catch(e){diag.error('Osservazione WebRTC',e);}
+        deadline = setTimeout(() => {diag.log('Timeout collegamento 15s',true);lost(c);}, 15000);
         c.on('close', () => lost(c));
-        c.on('error', () => lost(c));
+        c.on('error', e => {diag.error('Connessione dati',e);lost(c);});
         c.on('open', () => {
             if (pending === c && !pair.target) control(c,{type:'HELLO', key:pair.key});
         });
         c.on('data', d => {
             if (typeof d==='string') {
-                try { d=JSON.parse(d); } catch { return lost(c); }
+                try { d=JSON.parse(d); } catch(e) { diag.error('Messaggio non valido',e);return lost(c); }
             }
             if (!d) return;
+            if(typeof d==='object' && ['HELLO','JOIN','ACCEPT','BUSY','END','HEAD','DONE','FAIL','CANCEL','COMPLETE'].includes(d.type))
+                diag.log('RX '+d.type,['BUSY','FAIL','CANCEL'].includes(d.type));
             if (state.conn === c) {
                 clearTimeout(probe);
                 probe = null;
@@ -394,10 +545,11 @@ button:disabled{opacity:.55;cursor:default}
             } else if (pair.target && d.type === 'ACCEPT' && c.hostKey) {
                 pair.partner = c.hostKey;
                 history.replaceState(null, '', location.pathname);
-            } else return lost(c);
+            } else {diag.log('Risposta di associazione inattesa',true);return lost(c);}
             save();
             clearTimeout(deadline);
             pending = null;
+            diag.log('Coppia connessa');
             state.conn = c;
             continueTransfers();
             message = '';
@@ -454,7 +606,10 @@ button:disabled{opacity:.55;cursor:default}
         refreshHistory();
     };
     function control(c,d){
+        if(['HELLO','JOIN','ACCEPT','BUSY','END','HEAD','DONE','FAIL','CANCEL','COMPLETE'].includes(d.type))
+            diag.log('TX '+d.type,['BUSY','FAIL','CANCEL'].includes(d.type));
         if(c?.open) c.send(JSON.stringify(d));
+        else diag.log('Invio su canale chiuso',true);
     }
     function controls(){
         byId('speed').disabled=!!(queue.length || incoming || testActive);
@@ -524,7 +679,8 @@ button:disabled{opacity:.55;cursor:default}
                 }
             }
             if(valid()) control(c,{type:'DONE',id:job.id});
-        }catch{
+        }catch(e){
+            diag.error('Invio file',e);
             if(!valid()) return;
             if(channel.readyState!=='open') return lost(c);
             control(c,{type:'CANCEL',id:job.id});
@@ -578,7 +734,7 @@ button:disabled{opacity:.55;cursor:default}
         ui.button.onclick=()=>download(blob,name);
         refreshHistory();
         if(byId('auto').checked){
-            try{download(blob,name);}catch{ui.meta.textContent='Ricevuto · scarica manualmente';}
+            try{download(blob,name);}catch(e){diag.error('Download',e);ui.meta.textContent='Ricevuto · scarica manualmente';}
         }
     }
     function handleData(d,c){
@@ -602,7 +758,7 @@ button:disabled{opacity:.55;cursor:default}
                     s.confirmed=s.count;
                 }
                 if(s.ui) updateLogUI(s.ui,s.count,s.size,s.start);
-            }catch{failIncoming(c);}
+            }catch(e){diag.error('Blocco ricevuto',e);failIncoming(c);}
             return;
         }
         if(typeof d.id!=='string') return;
@@ -629,7 +785,7 @@ button:disabled{opacity:.55;cursor:default}
                     const blob=new Blob([...s.parts,...s.chunks],{type:'application/octet-stream'});
                     if(blob.size!==s.size) throw Error();
                     registerReceipt(name,blob,ui);
-                }catch{return failIncoming(c);}
+                }catch(e){diag.error('File ricevuto',e);return failIncoming(c);}
             }else{
                 byId('result').textContent='Ricezione · '+sizeText(s.size*1000/Math.max(1,Date.now()-s.start))+'/s';
             }
@@ -778,7 +934,7 @@ button:disabled{opacity:.55;cursor:default}
             button.textContent='Preparazione ZIP…';
             await checksums(files);
             download(archive(files),'SimpleShare.zip');
-        } catch { byId('zip-error').textContent='ZIP non disponibile. Scarica i file singolarmente.'; }
+        } catch(e) { diag.error('ZIP',e);byId('zip-error').textContent='ZIP non disponibile. Scarica i file singolarmente.'; }
         finally {button.disabled=false; button.textContent='Scarica tutti (.zip) · '+received.size;}
     };
 

@@ -17,7 +17,7 @@ const diag = (() => {
         view.scrollTop=view.scrollHeight;
     }
     function report(){
-        return ['SimpleShare LAN · diagnostica D1',navigator.userAgent.slice(0,200),
+        return ['SimpleShare LAN · diagnostica D2',navigator.userAgent.slice(0,200),
             'Online: '+navigator.onLine+' · HTTPS: '+isSecureContext+' · WebRTC: '+!!window.RTCPeerConnection,
             'Errori: '+failures,...lines].join('\n');
     }
@@ -207,6 +207,20 @@ button:disabled{opacity:.55;cursor:default}
 #diag-status{display:block;margin-top:8px}
 #diag-count{color:var(--danger)}
 #diagnostics summary{justify-content:center}
+#connecting{max-width:510px;margin:auto;padding:30px 24px}
+#connecting p{margin:8px 0 16px;font-size:15px}
+#elapsed{color:var(--muted);font-size:13px;font-variant-numeric:tabular-nums}
+#steps{display:flex;gap:6px;max-width:290px;margin:18px auto}
+#steps i{flex:1;background:var(--line);height:5px;border-radius:6px}
+#steps .done{background:var(--green)}
+#steps .active{background:var(--blue);animation:breathe 1.2s ease-in-out infinite alternate}
+#linking{display:flex;justify-content:center;align-items:center;color:var(--blue);gap:12px}
+#linking i{background:currentColor;border-radius:50%;width:7px;height:7px;animation:travel 1.2s infinite}
+#linking i:nth-of-type(2){animation-delay:.18s}
+#linking i:nth-of-type(3){animation-delay:.36s}
+@keyframes travel{0%,100%{opacity:.25}45%{opacity:1;transform:scale(1.35)}}
+@keyframes breathe{to{opacity:.35}}
+@media(prefers-reduced-motion:reduce){#steps .active,#linking i{animation:none}}
 </style>
 </head>
 <body>
@@ -222,6 +236,16 @@ button:disabled{opacity:.55;cursor:default}
 </header>
 <main>
  <div id="notice" role="status"></div>
+ <section id="connecting" class="card" hidden>
+  <div id="linking" aria-hidden="true">
+   <svg width="32" height="44" viewBox="0 0 32 44" fill="none" stroke="currentColor" stroke-width="2.5"><rect x="4" y="2" width="24" height="40" rx="6"/><path d="M12 36h8"/></svg>
+   <i></i><i></i><i></i>
+   <svg width="44" height="44" viewBox="0 0 44 44" fill="none" stroke="currentColor" stroke-width="2.5"><rect x="4" y="7" width="36" height="26" rx="4"/><path d="M1 38h42"/></svg>
+  </div>
+  <div id="steps" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+  <div role="status"><h2 id="phase"></h2><p id="phase-info"></p></div>
+  <span id="elapsed"></span>
+ </section>
  <section id="panel-setup">
   <h1>Collega due dispositivi</h1>
   <p>Apri SimpleShare su entrambi e usa la stessa rete Wi-Fi.</p>
@@ -310,8 +334,31 @@ button:disabled{opacity:.55;cursor:default}
  </div>
 </template>
 <script>
-    // Configurazione LAN Only
+    // Start every new pairing with host candidates only.
     const PEER_CONFIG = { iceServers: [], debug: 0 };
+
+    const STUN_URL = 'stun:stun.cloudflare.com:3478';
+    let previousLan=null;
+    function rememberLan(c){
+        previousLan={peer:c.peer,id:c.connectionId,until:Date.now()+30000};
+    }
+    function dial(peer,previous=null){
+        diag.log(previous?'Secondo tentativo · Cloudflare STUN':'Richiesta in uscita · LAN');
+        const c=peer.connect(pair.target,{reliable:true,serialization:'raw',
+            metadata:previous ? {retryOf:previous} : {}});
+        setup(c,!!previous);
+    }
+    async function selectedPath(pc){
+        try{
+            const stats=await pc.getStats();
+            const all=[...stats.values()];
+            const transport=all.find(s=>s.type==='transport' && s.selectedCandidatePairId);
+            const route=stats.get(transport?.selectedCandidatePairId) ||
+                all.find(s=>s.type==='candidate-pair' && s.nominated && s.state==='succeeded');
+            if(route) diag.log('Percorso ICE locale/remoto: '+(stats.get(route.localCandidateId)?.candidateType||'?')+
+                '/'+(stats.get(route.remoteCandidateId)?.candidateType||'?'));
+        }catch(e){diag.error('Statistiche ICE',e);}
+    }
 
     const state = { peer: null, conn: null };
 
@@ -337,18 +384,61 @@ button:disabled{opacity:.55;cursor:default}
     function save() {
         try { sessionStorage.setItem(storageKey, JSON.stringify(pair)); } catch(e) {diag.error('Salvataggio sessione',e);}
     }
+    const stages=[
+        ['Accesso a PeerJS','Registrazione del dispositivo per avviare il collegamento.'],
+        ['In attesa di risposta','Richiesta inviata. Lascia aperte entrambe le schede.'],
+        ['Scambio degli indirizzi','Il browser cerca un percorso diretto utilizzabile tra i dispositivi.'],
+        ['Verifica della rete','WebRTC sta provando i percorsi disponibili.'],
+        ['Apertura del canale','La rete risponde. Attendo la conferma di entrambi i dispositivi.']
+    ];
+    let clockTimer, lastPhase=-1;
+    function phase(n,info){
+        if(n===lastPhase && !info) return;
+        lastPhase=n;
+        const [title,detail]=stages[n];
+        byId('phase').textContent=title;
+        byId('phase-info').textContent=info||detail;
+        [...byId('steps').children].forEach((el,i)=>el.className=i<n?'done':i===n?'active':'');
+    }
+    function track(c){
+        const pc=c.peerConnection;
+        const update=()=>{
+            if(pending!==c || !pc) return;
+            const ice=pc.iceConnectionState;
+            if(ice==='failed'||pc.connectionState==='failed') phase(3,'Il browser non ha trovato un percorso funzionante.');
+            else if(c.open || ['connected','completed'].includes(ice)) phase(4,c.open?'Canale aperto. Attendo la conferma di associazione.':null);
+            else if(ice==='checking') phase(3);
+            else if(pc.remoteDescription || !pair.target) phase(2);
+            else phase(1);
+        };
+        for(const event of ['signalingstatechange','iceconnectionstatechange','connectionstatechange'])
+            pc?.addEventListener(event,update);
+        c.on('open',update);
+        update();
+    }
     function render() {
         const ready = !!state.conn;
-        const waiting = !ready && !!(pair.target || pair.partner);
+        const waiting = !ready && !!(pending || pair.target || pair.partner);
         byId('panel-setup').classList.toggle('hidden', ready || waiting);
         byId('panel-transfer').classList.toggle('hidden', !ready);
         byId('end').classList.toggle('hidden', !ready && !waiting);
         els.fileInput.disabled = !ready;
         els.status.textContent = ready ? 'Connesso' : waiting ? 'Connessione…' : 'In attesa';
         els.status.classList.toggle('ok', ready);
-        byId('notice').textContent = ready ? '' : message || (pair.partner ?
-            'Riconnessione in corso… Riapri la stessa scheda sull’altro dispositivo.' :
-            waiting ? 'Connessione in corso…' : '');
+        byId('notice').textContent=ready?'':message;
+        byId('connecting').hidden=!waiting;
+        clearInterval(clockTimer);
+        if(waiting){
+            const startTime=Date.now();
+            const tick=()=>byId('elapsed').textContent=Math.floor((Date.now()-startTime)/1000)+' s'+(pending ? (pending.usedStun?' · Cloudflare STUN':' · LAN') : '');
+            tick();
+            clockTimer=setInterval(tick,500);
+            if(!pending){
+                lastPhase=-1;
+                if(pair.partner) phase(1,'Riconnessione in corso. Riapri la stessa scheda sull’altro dispositivo.');
+                else phase(0);
+            }
+        }
     }
     function reset(info = '') {
         diag.log('Reset '+info,!!info && !info.startsWith('Sessione terminata'));
@@ -401,6 +491,7 @@ button:disabled{opacity:.55;cursor:default}
         retry = setTimeout(check, 2500);
     }
     function start() {
+        previousLan=null;
         clearTimeout(retry);
         save();
         render();
@@ -409,6 +500,7 @@ button:disabled{opacity:.55;cursor:default}
         els.qr.style.display = 'none';
         diag.log('Registrazione PeerJS · '+(pair.target?'richiedente':'in ascolto')+(pair.partner?' · ripresa':''));
         if(!window.Peer || !window.RTCPeerConnection){
+            byId('notice').textContent='Connessione non disponibile. Apri Diagnostica.';
             byId('loading-txt').textContent='Connessione non disponibile. Apri Diagnostica.';
             diag.log(!window.Peer?'PeerJS non caricato':'WebRTC non disponibile',true);
             return;
@@ -430,13 +522,23 @@ button:disabled{opacity:.55;cursor:default}
         });
         peer.on('connection', c => {
             diag.log('Richiesta ricevuta · OFFER');
-            if (peer !== state.peer || pair.target || pending || state.conn) {
+            // Accept a retry only for the same peer and its unopened LAN attempt.
+            const retryOf=c.metadata?.retryOf;
+            if(peer===state.peer && !pair.target && !state.conn && retryOf && pending &&
+                !pending.usedStun && !pending.wasOpen && pending.peer===c.peer && pending.connectionId===retryOf){
+                rememberLan(pending);
+                drop();
+            }
+            const fallback=!!(retryOf && previousLan && previousLan.peer===c.peer &&
+                previousLan.id===retryOf && previousLan.until>Date.now());
+            if (peer !== state.peer || pair.target || pending || state.conn || (retryOf && !fallback)) {
                 diag.log('Richiesta rifiutata · occupato',true);
                 c.on('open', () => { control(c,{type:'BUSY'}); setTimeout(()=>c.close(), 300); });
                 c.on('error', e => {diag.error('Richiesta rifiutata',e);c.close();});
                 return;
             }
-            setup(c);
+            previousLan=null;
+            setup(c,fallback);
         });
         peer.on('disconnected', () => { if (peer === state.peer) {diag.log('PeerJS disconnesso',true);schedule();} });
         peer.on('error', err => {
@@ -463,8 +565,7 @@ button:disabled{opacity:.55;cursor:default}
             try { diag.log('Riconnessione PeerJS'); p.reconnect(); } catch(e) {diag.error('Riconnessione',e);}
             schedule();
         } else if (p.open && pair.target && !state.conn && !pending) {
-            diag.log('Richiesta in uscita');
-            setup(p.connect(pair.target, {reliable:true,serialization:'raw'}));
+            dial(p);
         }
         if (state.conn && !probe && state.conn.dataChannel?.bufferedAmount === 0) {
             const c = state.conn;
@@ -479,6 +580,7 @@ button:disabled{opacity:.55;cursor:default}
         probe = null;
         const c = state.conn || pending;
         state.conn = pending = null;
+        clearTimeout(c?.lanTimer);
         c?.diagClean?.();
         c?.close();
         lock?.release().catch(()=>{});
@@ -489,8 +591,18 @@ button:disabled{opacity:.55;cursor:default}
         if (c !== state.conn && c !== pending) return;
         diag.log(c===pending?'Collegamento non completato':'Canale interrotto',true);
         c.diagSnapshot?.();
+        const unopened=c===pending && !c.wasOpen && !c.usedStun;
+        if(unopened && !pair.target) rememberLan(c);
+        if(unopened && pair.target && c.answered && navigator.onLine && state.peer?.open && !state.peer.disconnected){
+            const previous=c.connectionId;
+            drop();
+            dial(state.peer,previous);
+            return;
+        }
+        const failedAt=c===pending && lastPhase>=0 ? 'Collegamento interrotto · '+stages[lastPhase][0]+'. Apri Diagnostica per i dettagli.' : '';
         drop();
-        if (pair.target && !pair.partner) return reset('Connessione non riuscita. Verifica il codice e riprova.');
+        if (pair.target && !pair.partner) return reset(failedAt || 'Connessione non riuscita.');
+        if(!pair.partner && failedAt) message=failedAt;
         render();
         schedule();
     }
@@ -498,14 +610,45 @@ button:disabled{opacity:.55;cursor:default}
         if (!navigator.wakeLock || !state.conn || document.hidden || (lock && !lock.released)) return;
         try { lock = await navigator.wakeLock.request('screen'); } catch(e) {diag.error('Blocco schermo',e);}
     }
-    function setup(c) {
+    function setup(c,fallback=false) {
         if(!c){diag.log('PeerJS non ha creato il canale',true);schedule();return;}
         pending = c;
+        c.usedStun=fallback;
+        const pc=c.peerConnection;
+        if(fallback){
+            // PeerJS 1.5.2 exposes the peer connection synchronously, before
+            // setLocalDescription starts gathering ICE candidates on either side.
+            try{
+                pc.setConfiguration({...pc.getConfiguration(),iceServers:[{urls:STUN_URL}]});
+                diag.log('Cloudflare STUN attivato dopo LAN non riuscita');
+            }catch(e){
+                diag.error('Configurazione STUN',e);
+                lost(c);
+                return;
+            }
+        }else if(pair.target && pc){
+            const answer=()=>{
+                if(!pc.remoteDescription || c.answered || pending!==c) return;
+                c.answered=true;
+                c.lanTimer=setTimeout(()=>{
+                    if(pending!==c || c.wasOpen || ['connected','completed'].includes(pc.iceConnectionState)) return;
+                    diag.log('LAN senza percorso dopo 7s · riprovo con STUN');
+                    lost(c);
+                },7000);
+            };
+            pc.addEventListener('signalingstatechange',answer);
+            answer();
+        }
+        lastPhase=-1;
+        render();
+        track(c);
         try{diag.watch(c);}catch(e){diag.error('Osservazione WebRTC',e);}
         deadline = setTimeout(() => {diag.log('Timeout collegamento 15s',true);lost(c);}, 15000);
         c.on('close', () => lost(c));
         c.on('error', e => {diag.error('Connessione dati',e);lost(c);});
         c.on('open', () => {
+            c.wasOpen=true;
+            clearTimeout(c.lanTimer);
             if (pending === c && !pair.target) control(c,{type:'HELLO', key:pair.key});
         });
         c.on('data', d => {
@@ -549,7 +692,8 @@ button:disabled{opacity:.55;cursor:default}
             save();
             clearTimeout(deadline);
             pending = null;
-            diag.log('Coppia connessa');
+            diag.log('Coppia connessa · '+(c.usedStun?'tentativo con STUN':'LAN'));
+            selectedPath(c.peerConnection);
             state.conn = c;
             continueTransfers();
             message = '';

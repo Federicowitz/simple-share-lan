@@ -54,7 +54,7 @@ Choose a mode on the sender before selecting files.
 
 ## Technical Details
 
-SimpleShare LAN uses modern web technologies to provide **efficient peer-to-peer file transfers** without external servers (except for initial signaling).
+SimpleShare LAN uses modern web technologies to provide **efficient peer-to-peer file transfers** with external signaling and optional STUN address discovery.
 
 ### 1. Peer-to-Peer Communication
 
@@ -77,7 +77,9 @@ SimpleShare LAN uses modern web technologies to provide **efficient peer-to-peer
 
 ### 3. Signaling and Network Requirements
 
-- No STUN or TURN servers are configured (iceServers: []) so connections work only in LAN environments.
+- Each connection starts with an empty ICE server list. After the other browser answers, if no direct ICE path is established within 7 seconds, the initiator retries once with Cloudflare STUN on both ends. An earlier connection failure after the answer can also trigger this retry.
+- STUN (stun.cloudflare.com:3478) lets Cloudflare see the public source address and can expose a public address to the other peer. The fallback can select a route outside the LAN. Files travel peer to peer without a TURN relay. Use the same version on both devices.
+- Diagnostics D2 reports the attempt and, when available, selected ICE candidate types. An attempt with STUN may still select a host-to-host path.
 - PeerJS signaling server is used only for exchanging initial connection information
 
 ## 4. Libraries Used
@@ -95,7 +97,7 @@ SimpleShare LAN uses modern web technologies to provide **efficient peer-to-peer
 
 ## Limitations
 
-- SimpleShare LAN works reliably **only on a local network** unless a STUN/TURN server is configured for NAT traversal.
+- Use the same local network for best results. STUN does not guarantee connectivity across networks.
 - Peer-to-peer connections require both devices to be reachable in the same network segment.
 
 ---

@@ -1,181 +1,170 @@
 <!DOCTYPE html>
 <html lang="it">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>SimpleShare LAN</title>
-    
-    <script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/qrcode@1.5.1/build/qrcode.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/streamsaver@2.0.6/StreamSaver.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/web-streams-polyfill@2.0.2/dist/polyfill.min.js"></script>
-    
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&display=swap" rel="stylesheet">
-    
-    <style>
-        :root {
-            --bg: #0f172a; --card: #1e293b; --accent: #3b82f6; --text: #f8fafc;
-            --success: #10b981; --danger: #ef4444; --border: #334155;
-        }
-        * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-        body { margin: 0; background: var(--bg); color: var(--text); font-family: 'Inter', sans-serif; height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
-
-        /* HEADER */
-        header { padding: 15px; background: rgba(15,23,42,0.95); border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; z-index: 10; }
-        .brand { font-weight: 800; font-size: 1.2rem; display: flex; align-items: center; gap: 8px; }
-        .tag-lan { font-size: 0.7rem; background: var(--accent); color: white; padding: 2px 6px; border-radius: 4px; font-weight: 600; }
-        .status { font-size: 1.5rem; }
-
-        footer {
-            padding: 10px 20px;
-            text-align: center;
-            background: rgba(15,23,42,0.95);
-            border-top: 1px solid var(--border);
-            font-size: 0.9rem;
-            color: #94a3b8;
-        }
-
-
-        /* MAIN */
-        .main-content { flex: 1; overflow-y: auto; padding: 20px; max-width: 600px; margin: 0 auto; width: 100%; }
-
-        /* CARDS */
-        .card { background: var(--card); border-radius: 16px; padding: 20px; border: 1px solid var(--border); margin-bottom: 20px; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.2); }
-        
-        /* CONTROLS */
-        .controls-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; font-size: 0.9rem; color: #94a3b8; }
-        select { background: var(--card); color: white; border: 1px solid var(--border); padding: 6px 10px; border-radius: 8px; outline: none; font-family: inherit; }
-
-        /* UPLOAD ZONE (FIXED) */
-        .upload-zone {
-            display: flex; /* FIX: Ora è un contenitore flex */
-            flex-direction: column;
-            align-items: center;
-            justify-content: center;
-            border: 2px dashed var(--border); 
-            border-radius: 16px; 
-            padding: 40px 20px; 
-            text-align: center;
-            position: relative; 
-            transition: 0.2s; 
-            cursor: pointer; 
-            background: rgba(255,255,255,0.02);
-            width: 100%; /* Occupa tutto lo spazio */
-        }
-        .upload-zone:active { background: rgba(59, 130, 246, 0.1); border-color: var(--accent); }
-        .upload-zone input { position: absolute; top:0; left:0; width:100%; height:100%; opacity:0; z-index: 5; cursor: pointer; }
-
-        /* ICONS */
-        .folder-icon { font-size: 3rem; margin-bottom: 10px; filter: drop-shadow(0 4px 4px rgba(0,0,0,0.3)); }
-
-        /* FILE LIST */
-        .file-item {
-            background: rgba(0,0,0,0.2); padding: 12px; border-radius: 8px; margin-bottom: 8px;
-            border-left: 4px solid var(--border); animation: slideIn 0.3s;
-        }
-        .file-item.sending { border-left-color: var(--accent); }
-        .file-item.receiving { border-left-color: var(--success); }
-        
-        .progress-track { height: 4px; background: #334155; margin-top: 8px; border-radius: 2px; overflow: hidden; }
-        .progress-bar { height: 100%; width: 0%; transition: width 0.1s linear; }
-        .sending .progress-bar { background: var(--accent); }
-        .receiving .progress-bar { background: var(--success); }
-
-        /* UTILS */
-        .hidden { display: none !important; }
-        .btn-link { color: var(--accent); text-decoration: underline; cursor: pointer; margin-top: 10px; display: inline-block; }
-        @keyframes slideIn { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }
-        #notice { text-align:center; color:#bfdbfe; margin-bottom:12px; }
-        #notice:empty {display:none}
-        #own {display:block; font-size:2rem; letter-spacing:.18em; margin:4px 0}
-        #join {border-top:1px solid var(--border); margin-top:18px; padding-top:16px; text-align:center}
-        #join div {display:flex; gap:8px; margin:10px auto 0; max-width:320px}
-        button, #code {border-radius:10px; padding:12px; font:inherit; color:white; border:1px solid var(--border)}
-        button {cursor:pointer; background:#2563eb; font-weight:600}
-        #code {min-width:0; width:100%; text-align:center; letter-spacing:.2em; background:var(--bg)}
-        #end {display:block; margin:16px auto; background:var(--card)}
-        #qr-canvas {max-width:100%; height:auto!important}
-    </style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SimpleShare LAN</title>
+<script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/qrcode@1.5.1/build/qrcode.min.js"></script>
+<style>
+:root{color-scheme:light dark;--bg:#f4f6fb;--paper:#fff;--ink:#151c30;--muted:#606d82;--line:#e4e9f1;--blue:#125cd9;--soft:#edf4ff;--glow:#dfeaff;--green:#17ad79;--danger:#bf3544}
+@media(prefers-color-scheme:dark){
+ :root{--bg:#0e1016;--paper:#1c1f28;--ink:#f4f6ff;--muted:#a9b3c6;--line:#333845;--blue:#8ebcff;--soft:#26344d;--glow:#152441;--danger:#ff8a93}
+}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);background:radial-gradient(ellipse at 50% 0,var(--glow),transparent 58%) var(--bg);min-height:100svh;font:16px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+button,input,select{font:inherit;color:inherit;accent-color:var(--blue)}
+button,select{cursor:pointer}
+button{border:none;background:none;padding:10px 12px;color:var(--blue);font-size:15px;font-weight:600;min-height:44px;border-radius:14px;transition:background .16s,transform .16s}
+button:hover{background:var(--soft)}
+button:active{transform:scale(.97)}
+:focus-visible{outline:3px solid #599ffc;outline-offset:3px}
+.hidden,[hidden],#notice:empty{display:none!important}
+header,main{width:min(100% - 36px,800px);margin:auto}
+header,.row,.brand,.actions,summary{display:flex;align-items:center;justify-content:space-between;gap:10px}
+header{height:88px}
+.brand{font-size:20px;letter-spacing:-.8px;font-weight:700;gap:8px}
+.brand span{color:var(--muted);font-size:12px;letter-spacing:.05em}
+#status-icon{font-size:13px;font-weight:500;display:flex;align-items:center;gap:8px}
+#status-icon:before{content:"";width:8px;height:8px;border-radius:50%;background:#df9633}
+#status-icon.ok:before{background:var(--green);box-shadow:0 0 0 4px #14b77a1c}
+main{padding:clamp(20px,7vh,80px) 0 36px;text-align:center}
+h1,h2,h3,p{margin:0}
+h1{font-size:clamp(31px,5vw,46px);line-height:1.13;letter-spacing:-.045em;font-weight:700;text-wrap:balance}
+p,small,summary,.t-meta{color:var(--muted)}
+p{margin:10px auto 28px;text-wrap:balance}
+.card{background:var(--paper);border:1px solid var(--line);border-radius:28px;box-shadow:0 16px 42px -24px #172e5a36,0 2px 6px #172e5a05}
+.pair{display:grid;grid-template-columns:1fr 1fr;padding:34px 0}
+#host-mode,#join{display:flex;flex-direction:column;align-items:center;justify-content:center;padding:0 26px;min-width:0}
+#join{border-left:1px solid var(--line)}
+h2,#join label{font-size:19px;letter-spacing:-.5px;font-weight:600}
+#own,#code{font-variant-numeric:tabular-nums;letter-spacing:.19em;text-indent:.19em;font-weight:600}
+#own{font-size:42px;line-height:1.3;display:block;margin:6px auto}
+#qr-canvas{width:148px!important;height:148px!important;border-radius:14px;margin:0 auto 15px;background:white}
+#code{background:var(--bg);border:1px solid var(--line);font-size:32px;text-align:center;margin:22px 0 12px;height:68px;border-radius:16px}
+#code::placeholder{color:var(--muted);opacity:.58}
+#code,.primary{width:100%;max-width:280px}
+.primary,.primary:hover{color:white;background:#1265e6;padding:14px 18px;font-size:16px}
+.primary:hover{background:#0859d4}
+#join small{margin-top:16px;max-width:230px}
+#notice{background:var(--soft);border-radius:16px;padding:14px;margin-bottom:18px}
+#end{color:var(--danger);margin-top:14px}
+#panel-transfer,#history{max-width:670px;margin:auto}
+#upload{padding:32px;display:grid;justify-items:center;gap:14px}
+#upload.over{outline:3px solid var(--blue);background:var(--soft)}
+details{padding:14px 4px;text-align:left;font-size:14px}
+summary{cursor:pointer;justify-content:center;min-height:42px}
+summary:after{content:"＋"}
+details[open] summary:after{content:"−"}
+details .row{padding:10px 0}
+select{background:var(--paper);border:1px solid var(--line);padding:8px;border-radius:10px}
+#auto{width:20px;height:20px}
+#history{margin-top:24px;padding:20px 24px;text-align:left}
+.actions{justify-content:flex-start;flex-wrap:wrap;gap:0;margin:6px 0}
+.actions button{padding:8px 0;margin-right:18px;font-size:14px}
+#clear{color:var(--muted)}
+#hint{display:block;margin-bottom:14px}
+.file-item{border-top:1px solid var(--line);padding:15px 0;display:flex;align-items:center;gap:12px}
+.file-info{flex:1;min-width:0}
+.t-name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600}
+.t-meta{font-size:13px}
+progress{display:block;width:100%;height:6px;margin-top:8px}
+.direction{border-radius:12px;padding:8px 12px;background:var(--soft);color:var(--blue);font-size:20px}
+.download{background:var(--soft);font-size:14px}
+@media(max-width:680px){
+ header{height:66px}.brand{font-size:17px}.brand span{display:none}
+ main{padding-top:16px}p{font-size:15px;margin-bottom:20px}
+ .pair{display:block;padding:20px}
+ #host-mode,#join{padding:0}
+ #link-box{display:flex;align-items:center;justify-content:center;gap:16px}
+ #qr-canvas{width:116px!important;height:116px!important;margin:0}
+ #own{font-size:34px;margin:0}
+ #join{margin-top:18px;padding-top:18px;border-top:1px solid var(--line);border-left:none}
+ #code{height:54px;margin-top:14px;font-size:28px}
+ #join small{margin-top:10px}#history,#upload{padding:16px}
+ .direction{display:none}#history h2{font-size:17px}.file-item{gap:6px}
+}
+</style>
 </head>
 <body>
-
 <header>
-    <div class="brand">
-        ⚡ SimpleShare <span class="tag-lan">LAN</span>
-    </div>
-    <div id="status-icon" class="status" title="Stato">📡</div>
+ <div class="brand">
+  <svg width="35" height="35" viewBox="0 0 40 40" aria-hidden="true">
+   <defs><linearGradient id="sky" x2=".8" y2="1"><stop stop-color="#57bcff"/><stop offset="1" stop-color="#1755ec"/></linearGradient></defs>
+   <rect width="40" height="40" rx="12" fill="url(#sky)"/>
+   <path d="M9 15h21l-6-6m7 16H10l6 6" fill="none" stroke="white" stroke-width="3.3" stroke-linecap="round" stroke-linejoin="round"/>
+  </svg>SimpleShare <span>LAN</span>
+ </div>
+ <div id="status-icon" role="status">Avvio…</div>
 </header>
-
-<div class="main-content">
-
-    <div id="notice" role="status"></div>
-    <div id="panel-setup" class="card">
-        <div id="host-mode">
-            <div style="text-align:center;">
-                <canvas id="qr-canvas" style="display:none; margin: 0 auto; border: 5px solid white; border-radius: 8px;"></canvas>
-                <div id="loading-txt" style="color:#94a3b8; margin: 20px 0;">Preparazione del codice…</div>
-                
-                <div id="link-box" class="hidden">
-                    <div style="margin-bottom:5px; color:#cbd5e1; font-size:0.9rem">Il tuo codice<strong id="own"></strong>Scansiona il QR o condividi il codice</div>
-                    <span class="btn-link" onclick="copyLink()">Copia link diretto</span>
-                </div>
-            </div>
-        </div>
-
-        <form id="join">
-            <label for="code">Codice dell’altro dispositivo</label>
-            <div>
-                <input id="code" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" placeholder="0000" required autocomplete="off">
-                <button>Collegati</button>
-            </div>
-        </form>
+<main>
+ <div id="notice" role="status"></div>
+ <section id="panel-setup">
+  <h1>Collega due dispositivi</h1>
+  <p>Apri SimpleShare su entrambi e usa la stessa rete Wi-Fi.</p>
+  <div class="card pair">
+   <div id="host-mode">
+    <div id="loading-txt">Preparazione del codice…</div>
+    <div id="link-box" class="hidden">
+     <canvas id="qr-canvas" aria-label="Scansiona per collegarti"></canvas>
+     <div><small>Il tuo codice</small><strong id="own"></strong>
+      <button onclick="copyLink()">Copia link</button>
+     </div>
     </div>
-
-    <!-- TRANSFER AREA -->
-    <div id="panel-transfer" class="hidden">
-        
-        <div class="controls-row">
-            <span>🚀 Performance</span>
-            <select id="chunk-selector">
-                <option value="16384">16 KB (Stable)</option>
-                <option value="262144">256 KB</option>
-                <option value="524288" selected>512 KB (Default)</option>
-                <option value="1048576">1 MB (Fast)</option>
-            </select>
-        </div>
-
-        <div class="card">
-            <label class="upload-zone">
-                <div class="folder-icon">📂</div>
-                <div style="font-weight:600; font-size:1.1rem">Touch here to send</div>
-                <div style="font-size:0.8rem; color:#94a3b8; margin-top:5px">works with Multi-file</div>
-                <input type="file" id="fileInput" multiple>
-            </label>
-        </div>
-
-        <div id="file-list"></div>
-    </div>
-
-    <button id="end" class="hidden">Termina sessione</button>
-</div>
-
+   </div>
+   <form id="join">
+    <label for="code">Hai già un codice?</label>
+    <input id="code" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" placeholder="0000" required autocomplete="off" aria-label="Codice dell’altro dispositivo">
+    <button class="primary">Collegati</button>
+    <small>Inserisci le quattro cifre dell’altro dispositivo o scansiona il suo QR.</small>
+   </form>
+  </div>
+ </section>
+ <section id="panel-transfer" class="hidden">
+  <h1>Invia e ricevi file</h1>
+  <p>Il collegamento è attivo. Tieni aperta questa scheda.</p>
+  <div id="upload" class="card">
+   <svg width="94" height="76" viewBox="0 0 94 76" aria-hidden="true">
+    <path d="M6 17Q6 10 13 10H33L43 19H81Q88 19 88 26V58H6Z" fill="#2874eb"/>
+    <rect x="20" y="12" width="56" height="48" rx="6" fill="#b9ddff" transform="rotate(-9 48 36)"/>
+    <rect x="19" y="19" width="58" height="43" rx="5" fill="#f3faff"/>
+    <rect x="5" y="26" width="84" height="43" rx="9" fill="url(#sky)"/>
+    <path d="M47 58V38m-9 9 9-9 9 9" fill="none" stroke="white" stroke-linecap="round" stroke-linejoin="round" stroke-width="4"/>
+   </svg>
+   <button class="primary" onclick="els.fileInput.click()">Scegli file</button>
+   <input type="file" id="fileInput" multiple hidden>
+   <small>Puoi anche trascinare qui più file insieme.</small>
+  </div>
+  <details>
+   <summary>Impostazioni trasferimento</summary>
+   <label class="row">Scarica automaticamente<input type="checkbox" id="auto" checked></label>
+   <label class="row">Dimensione blocchi<select id="chunk-selector">
+    <option value="16384">16 KB</option><option value="262144">256 KB</option>
+    <option value="524288" selected>512 KB</option><option value="1048576">1 MB</option>
+   </select></label>
+  </details>
+ </section>
+ <section id="history" class="card hidden">
+  <h2>Trasferimenti</h2>
+  <div id="receipts" class="hidden">
+   <div class="actions"><button id="zip">Scarica tutti (.zip)</button><button id="clear">Svuota ricevuti</button></div>
+   <small id="hint">Se il download si blocca, usa «Scarica». Salva i file prima di chiudere o ricaricare la scheda.</small>
+   <div id="zip-error" role="alert"></div>
+  </div>
+  <div id="file-list"></div>
+ </section>
+ <button id="end" class="hidden">Termina sessione</button>
+</main>
 <template id="tpl-file">
-    <div class="file-item">
-        <div style="display:flex; justify-content:space-between; align-items:center">
-            <div style="font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:75%" class="t-name">File</div>
-            <div style="font-size:0.8rem; font-family:monospace" class="t-pct">0%</div>
-        </div>
-        <div style="font-size:0.75rem; color:#94a3b8; margin-top:4px" class="t-meta">Waiting...</div>
-        <div class="progress-track"><div class="progress-bar"></div></div>
-    </div>
+ <div class="file-item">
+  <span class="direction" aria-hidden="true"></span>
+  <div class="file-info"><div class="t-name"></div><div class="t-meta"></div><progress max="1" value="0"></progress></div>
+  <button class="download" hidden>Scarica</button>
+ </div>
 </template>
-
-<footer> by Federicowitz </footer>
-
 <script>
     // Configurazione LAN Only
     const PEER_CONFIG = { iceServers: [], debug: 0 };
-    streamSaver.mitm = 'https://jimmywarting.github.io/StreamSaver.js/mitm.html?version=2.0.0';
 
     const state = { peer: null, conn: null, chunkSize: 524288 };
 
@@ -211,7 +200,8 @@
         byId('panel-transfer').classList.toggle('hidden', !ready);
         byId('end').classList.toggle('hidden', !ready && !waiting);
         els.fileInput.disabled = !ready;
-        els.status.innerText = ready ? '🚀' : waiting ? '⏳' : '📡';
+        els.status.textContent = ready ? 'Connesso' : waiting ? 'Connessione…' : 'In attesa';
+        els.status.classList.toggle('ok', ready);
         byId('notice').textContent = ready ? '' : message || (pair.partner ?
             'Riconnessione in corso… Riapri la stessa scheda sull’altro dispositivo.' :
             waiting ? 'Connessione in corso…' : '');
@@ -224,7 +214,6 @@
         pair = { id: newCode(), key: randomKey() };
         message = info;
         history.replaceState(null, '', location.pathname);
-        els.fileList.replaceChildren();
         byId('code').value = '';
         start();
     }
@@ -256,7 +245,7 @@
         byId('link-box').dataset.link = url;
         byId('link-box').classList.remove('hidden');
         byId('loading-txt').hidden = true;
-        if (window.QRCode) QRCode.toCanvas(els.qr, url, {width:190, margin:2}, err => {
+        if (window.QRCode) QRCode.toCanvas(els.qr, url, {width:360, margin:3, color:{dark:"#101d36",light:"#ffffff"}}, err => {
             if (!err) els.qr.style.display = 'block';
         });
     }
@@ -328,7 +317,6 @@
         lock?.release().catch(()=>{});
         lock = null;
         for (const [id,s] of Object.entries(streams)) {
-            s.writer.abort().catch(()=>{});
             finalizeUI(s.ui, 'Interrotto · reinvia il file', false);
             delete streams[id];
         }
@@ -405,8 +393,16 @@
     window.addEventListener('online', resume);
     setInterval(() => { if (!document.hidden && state.conn) check(); }, 6000);
     // --- SENDER ---
-    els.fileInput.addEventListener('change', async (e) => {
-        const files = Array.from(e.target.files);
+    els.fileInput.onchange = () => sendFiles(Array.from(els.fileInput.files));
+    const upload = byId('upload');
+    upload.ondragover = e => { e.preventDefault(); upload.classList.add('over'); };
+    upload.ondragleave = () => upload.classList.remove('over');
+    upload.ondrop = e => {
+        e.preventDefault();
+        upload.classList.remove('over');
+        sendFiles(Array.from(e.dataTransfer.files));
+    };
+    async function sendFiles(files) {
         const conn = state.conn;
         els.fileInput.value = '';
         if (!conn?.open) return;
@@ -414,16 +410,16 @@
             if (state.conn !== conn || !conn.open) throw new Error('Disconnected');
         }
         for (const file of files) {
+            if (state.conn !== conn) break;
             const ui = createLogUI(file.name, 'sending');
             const fileId = Math.random().toString(36).substr(2);
             const CHUNK = state.chunkSize;
 
-            if (state.conn !== conn) break;
             conn.send({ type: 'HEAD', id: fileId, name: file.name, size: file.size });
 
             let offset = 0;
             const startTime = Date.now();
-            const BUFFER_MAX = 8 * 1024 * 1024; 
+            const BUFFER_MAX = 8 * 1024 * 1024;
             const BUFFER_LOW = CHUNK * 2;
 
             try {
@@ -444,62 +440,160 @@
                     if (offset % (CHUNK * 5) === 0 || offset >= file.size) updateLogUI(ui, offset, file.size, startTime);
                 }
                 conn.send({ type: 'DONE', id: fileId });
-                finalizeUI(ui, "Completato", true);
+                finalizeUI(ui, 'Inviato · '+sizeText(file.size), true);
             } catch (err) { finalizeUI(ui, "Interrotto · reinvia il file", false); break; }
         }
-        els.fileInput.value = '';
-    });
+    }
 
-    // --- RECEIVER ---
+    // Keep completed files independent of the current connection.
     const streams = Object.create(null);
-    function handleData(d) {
-        if (d.type === 'HEAD') {
-            const ui = createLogUI(d.name, 'receiving');
-            try {
-                const ws = streamSaver.createWriteStream(d.name, { size: d.size });
-                streams[d.id] = { writer: ws.getWriter(), received: 0, size: d.size, start: Date.now(), ui };
-            } catch(e) { finalizeUI(ui, "Err Write", false); }
-        } else if (d.type === 'CHUNK') {
-            const s = streams[d.id];
-            if(s) {
-                s.writer.write(new Uint8Array(d.data));
-                s.received += d.data.byteLength;
-                if (Math.random() > 0.8 || s.received === s.size) updateLogUI(s.ui, s.received, s.size, s.start);
+    const received = new Map();
+    const crcTable = Uint32Array.from({length:256}, (_, n) => {
+        for (let i=0; i<8; i++) n = (n >>> 1) ^ ((n & 1) ? 0xedb88320 : 0);
+        return n;
+    });
+    function download(blob, name) {
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = name;
+        document.body.append(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    }
+    function refreshHistory() {
+        byId('history').classList.toggle('hidden', !els.fileList.childElementCount);
+        byId('receipts').classList.toggle('hidden', !received.size);
+        byId('zip').textContent = 'Scarica tutti (.zip) · ' + received.size;
+        byId('zip-error').textContent = '';
+    }
+    byId('clear').onclick = () => {
+        if (!confirm('Rimuovere i file ricevuti da questa scheda? Le copie già scaricate resteranno sul dispositivo.')) return;
+        for (const {ui} of received.values()) ui.el.remove();
+        received.clear();
+        refreshHistory();
+    };
+
+    // ZIP32 stored entries. Reuse the received blobs without recompressing them.
+    function archive(files) {
+        const pieces = [], directory = [], names = new Set();
+        let offset = 0, dirSize = 0;
+        const encoder = new TextEncoder();
+        const now = new Date();
+        const time = now.getHours()<<11 | now.getMinutes()<<5 | now.getSeconds()>>1;
+        const date = (now.getFullYear()-1980)<<9 | (now.getMonth()+1)<<5 | now.getDate();
+        for (const {name, blob, crc} of files) {
+            let unique = name, n = 2;
+            const dot = name.lastIndexOf('.');
+            const split = dot > 0 ? dot : name.length;
+            while (names.has(unique.toLowerCase())) {
+                unique = name.slice(0,split) + ' (' + n++ + ')' + name.slice(split);
             }
-        } else if (d.type === 'DONE') {
-            const s = streams[d.id];
-            if(s) { s.writer.close(); finalizeUI(s.ui, "Salvato", true); delete streams[d.id]; }
+            names.add(unique.toLowerCase());
+            const bytes = encoder.encode(unique);
+            const local = new DataView(new ArrayBuffer(30));
+            local.setUint32(0,0x04034b50,true);
+            local.setUint16(4,20,true);
+            local.setUint16(6,0x800,true);
+            local.setUint16(10,time,true);
+            local.setUint16(12,date,true);
+            local.setUint32(14,crc,true);
+            local.setUint32(18,blob.size,true);
+            local.setUint32(22,blob.size,true);
+            local.setUint16(26,bytes.length,true);
+            const entry = new DataView(new ArrayBuffer(46));
+            entry.setUint32(0,0x02014b50,true);
+            entry.setUint16(4,20,true);
+            new Uint8Array(entry.buffer,6,26).set(new Uint8Array(local.buffer,4));
+            entry.setUint32(42,offset,true);
+            directory.push(entry,bytes);
+            pieces.push(local,bytes,blob);
+            offset += 30 + bytes.length + blob.size;
+            dirSize += 46 + bytes.length;
+            if (offset+dirSize+22 >= 0xffffffff || names.size >= 65535) throw new RangeError();
+        }
+        const end = new DataView(new ArrayBuffer(22));
+        end.setUint32(0,0x06054b50,true);
+        end.setUint16(8,names.size,true);
+        end.setUint16(10,names.size,true);
+        end.setUint32(12,dirSize,true);
+        end.setUint32(16,offset,true);
+        return new Blob([...pieces,...directory,end], {type:'application/zip'});
+    }
+    byId('zip').onclick = () => {
+        try { download(archive(received.values()), 'SimpleShare.zip'); }
+        catch { byId('zip-error').textContent = 'Archivio troppo grande o memoria insufficiente. Scarica i file singolarmente.'; }
+    };
+    function handleData(d) {
+        if (typeof d.id !== 'string') return;
+        if (d.type === 'HEAD') {
+            if (streams[d.id] || typeof d.name !== 'string' || !Number.isSafeInteger(d.size) || d.size<0) return;
+            const name = d.name.slice(0,255).replace(/[\\/:*?"<>|\x00-\x1f]/g,'_').trim().replace(/[. ]+$/,'') || 'file';
+            const ui = createLogUI(name, 'receiving');
+            streams[d.id] = {name, ui, parts:[], chunks:[], buffered:0, received:0, size:d.size, start:Date.now(), crc:-1};
+            return;
+        }
+        const s = streams[d.id];
+        if (!s) return;
+        try {
+            if (d.type === 'CHUNK') {
+                const bytes = new Uint8Array(d.data);
+                if (!bytes.length || s.received+bytes.length>s.size) throw new Error();
+                let crc = s.crc;
+                for (let i=0; i<bytes.length; i++) crc = crcTable[(crc ^ bytes[i]) & 255] ^ (crc >>> 8);
+                s.crc = crc;
+                s.chunks.push(bytes);
+                s.buffered += bytes.length;
+                if (s.buffered >= 8*1024*1024) {
+                    s.parts.push(new Blob(s.chunks));
+                    s.buffered = 0;
+                    s.chunks = [];
+                }
+                s.received += bytes.length;
+                updateLogUI(s.ui,s.received,s.size,s.start);
+            } else if (d.type === 'DONE') {
+                if (s.received !== s.size) throw new Error();
+                const blob = new Blob([...s.parts,...s.chunks], {type:'application/octet-stream'});
+                if (blob.size !== s.size) throw new Error();
+                delete streams[d.id];
+                const {name,ui} = s;
+                received.set(ui.el,{name,blob,ui,crc:~s.crc});
+                finalizeUI(ui,'Ricevuto · '+sizeText(blob.size),true);
+                ui.button.hidden = false;
+                ui.button.setAttribute('aria-label','Scarica '+name);
+                ui.button.onclick = () => download(blob,name);
+                refreshHistory();
+                if (byId('auto').checked) {
+                    try { download(blob,name); } catch { ui.meta.textContent = 'Ricevuto · scarica manualmente'; }
+                }
+            }
+        } catch {
+            delete streams[d.id];
+            finalizeUI(s.ui,'Ricezione non riuscita · richiedi un nuovo invio',false);
         }
     }
-
+    function sizeText(n) {
+        return n < 1024 ? n+' B' : n < 1048576 ? (n/1024).toFixed(1)+' KB' : (n/1048576).toFixed(1)+' MB';
+    }
     function createLogUI(name, mode) {
-        const tpl = document.getElementById('tpl-file').content.cloneNode(true);
-        const el = tpl.querySelector('.file-item');
+        const el = byId('tpl-file').content.firstElementChild.cloneNode(true);
         el.classList.add(mode);
-        tpl.querySelector('.t-name').innerText = name;
+        el.querySelector('.direction').textContent = mode==='sending' ? '↑' : '↓';
+        el.querySelector('.t-name').textContent = name;
+        el.querySelector('progress').setAttribute('aria-label',name);
         els.fileList.prepend(el);
-        return { 
-            el, 
-            meta: el.querySelector('.t-meta'), 
-            bar: el.querySelector('.progress-bar'), 
-            pct: el.querySelector('.t-pct') 
-        };
+        refreshHistory();
+        return {el, meta:el.querySelector('.t-meta'), bar:el.querySelector('progress'), button:el.querySelector('button')};
     }
-
-    function updateLogUI(ui, curr, total, start) {
-        const p = ((curr / total) * 100).toFixed(0);
-        ui.bar.style.width = p + "%";
-        ui.pct.innerText = p + "%";
-        const mbps = (curr/1024/1024 / ((Date.now() - start) / 1000)).toFixed(1);
-        ui.meta.innerText = `${mbps} MB/s`;
+    function updateLogUI(ui,curr,total,start) {
+        ui.bar.value = curr/total;
+        ui.meta.textContent = Math.floor(curr/total*100)+'% · '+sizeText(curr)+' · '+sizeText(curr*1000/Math.max(1,Date.now()-start))+'/s';
     }
-
-    function finalizeUI(ui, msg, ok) {
-        ui.meta.innerText = msg;
-        ui.pct.innerText = ok ? "✓" : "!";
-        ui.bar.style.background = ok ? "var(--success)" : "var(--danger)";
+    function finalizeUI(ui,msg,ok) {
+        ui.meta.textContent = msg;
+        ui.bar.hidden = true;
+        if (!ok) ui.meta.style.color = 'var(--danger)';
     }
-
     function copyLink() {
         const link = document.getElementById('link-box').dataset.link;
         if (!link) return;

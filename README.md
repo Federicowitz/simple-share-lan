@@ -34,7 +34,7 @@ The code identifies a device and is not a password. Use a trusted network. The d
 
 1. Either device can select files in the upload area to send to the other device.  
 2. Files are split into **chunks** and sent sequentially.  
-3. The receiving device reconstructs the files and saves them directly to disk.  
+3. The receiving device reconstructs the files and offers a browser download.
 4. Transfer progress and speed are displayed for each file.
 
 ---
@@ -73,7 +73,10 @@ SimpleShare LAN uses modern web technologies to provide **efficient peer-to-peer
 
 - Files are divided into **binary chunks** in JavaScript.
 - Each chunk is sent through the DataChannel: state.conn.send({ type: 'CHUNK', id: fileId, data: chunk });
-- The receiving device writes chunks to disk usign **StreamSaver.js**:
+- The receiver keeps completed files as browser Blobs. Large transfers depend on available browser storage and memory.
+- Automatic downloads are enabled by default and can be disabled under **Impostazioni trasferimento**. A completed transfer does not confirm that the browser saved the file.
+- Use **Scarica** to retry a single file or **Scarica tutti (.zip)** for one uncompressed ZIP32 archive of all completed receipts in the tab. Duplicate names are numbered. For archives at or above 4 GiB, use individual downloads.
+- Receipts survive disconnection and session changes in the same page. Clear them with **Svuota ricevuti**. Closing or reloading the tab discards them.
 -  Transfer progress, percentage, and speed are updated in real time in the UI
 
 ### 3. Signaling and Network Requirements
@@ -85,8 +88,6 @@ SimpleShare LAN uses modern web technologies to provide **efficient peer-to-peer
 
 - **PeerJS** – Simplifies WebRTC peer-to-peer connection setup.
 - **QRCode.js** – Generates QR codes for easy device connection.
-- **StreamSaver.js** – Writes received files directly to disk.
-- **Web Streams Polyfill** – Ensures compatibility of StreamSaver in all browsers.
 
 ## 5. Performance Considerations
 
@@ -110,7 +111,7 @@ SimpleShare LAN provides a **fast, browser-based, peer-to-peer file transfer sol
 - No installation required.
 - Supports multi-file transfers with progress tracking.
 - Adjustable chunk sizes for performance optimization.
-- Uses **WebRTC**, **PeerJS**, and **StreamSaver.js** for efficient and reliable file transfers.
+- Uses **WebRTC**, **PeerJS**, and **Blob** for efficient and reliable file transfers.
 
 ---
 
@@ -119,7 +120,7 @@ SimpleShare LAN provides a **fast, browser-based, peer-to-peer file transfer sol
 1. Host opens SimpleShare LAN → QR code or link is generated.
 2. Guest scans QR code or opens the link → connection is established.
 3. Files are dragged onto the upload area → sent in chunks.
-4. Receiver saves files automatically → progress and speed are displayed.
+4. Receiver can download individual files or one ZIP → progress and speed are displayed.
 
 ---
 

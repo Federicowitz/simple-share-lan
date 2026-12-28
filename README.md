@@ -26,7 +26,7 @@ SimpleShare LAN works by establishing a **peer-to-peer connection** between two 
 - The connection status is displayed at the top of the page.  
 - After the connection is established, **files can be sent and received in both directions**, without restriction on which device initiated the transfer.
 
-Only one pair can transfer files at a time. Return to the same tab to reconnect automatically. Pairing survives a reload via session storage. If one tab is permanently closed, select **Termina sessione** on the remaining device and pair again. Resend interrupted files from the beginning.
+Only one pair can transfer files at a time. Return to the same tab to reconnect automatically. Pairing survives a reload via session storage. If one tab is permanently closed, select **Termina sessione** on the remaining device and pair again. If the connection drops while both pages remain loaded, the sender continues from the byte count reported by the receiver. Reloading discards in-memory state. Keep both tabs open and in the foreground for large transfers.
 
 The code identifies a device and is not a password. Use a trusted network. The default configuration needs internet access for PeerJS signaling and external scripts.
 
@@ -39,22 +39,18 @@ The code identifies a device and is not a password. Use a trusted network. The d
 
 ---
 
-## Chunk Size Configuration
+## Transfer settings
 
-SimpleShare LAN allows you to select the **chunk size** for file transfers:
+Choose a mode on the sender before selecting files.
 
-- **16 KB (Stable)** – safe for unreliable networks.
-- **256 KB** – medium performance.
-- **512 KB (Default)** – balanced speed and reliability.
-- **1 MB (Fast)** – maximum speed but higher risk of network buffer delays.
+- **Auto** adjusts the read size and send buffer using acknowledged throughput.
+- **Stabile** reads 16 KiB at a time with a 1 MiB buffer.
+- **Prestazioni** reads 1 MiB at a time with an 8 MiB buffer.
+- **Manuale** selects 16 KiB to 1 MiB reads and a 1 to 16 MiB buffer.
 
-**How chunk size affects performance:**
+**Test velocità LAN** sends an 8 MiB sample to the connected device and measures end-to-end throughput including acknowledgement. Run it from the other device for the reverse direction. The result includes browser and protocol overhead. The sample is discarded.
 
-- Smaller chunks reduce the chance of overloading the network but may increase overhead slightly.
-- Larger chunks can increase throughput but require more buffer space, which can cause short pauses if the connection cannot keep up.
-- Users can change the chunk size before sending files to optimize for network conditions.
-
----
+**Ricevuti** and **Inviati** have independent clear buttons. Clearing a list removes finished entries only.
 
 ## Technical Details
 
@@ -72,12 +68,12 @@ SimpleShare LAN uses modern web technologies to provide **efficient peer-to-peer
 ### 2. File Transfer Process
 
 - Files are divided into **binary chunks** in JavaScript.
-- Each chunk is sent through the DataChannel: state.conn.send({ type: 'CHUNK', id: fileId, data: chunk });
+- Each read is split into raw binary messages up to 64 KiB, bounded by the negotiated SCTP limit. The receiver acknowledges progress and confirms completion. Both browsers need this version of the protocol.
 - The receiver keeps completed files as browser Blobs. Large transfers depend on available browser storage and memory.
 - Automatic downloads are enabled by default and can be disabled under **Impostazioni trasferimento**. A completed transfer does not confirm that the browser saved the file.
 - Use **Scarica** to retry a single file or **Scarica tutti (.zip)** for one uncompressed ZIP32 archive of all completed receipts in the tab. Duplicate names are numbered. For archives at or above 4 GiB, use individual downloads.
 - Receipts survive disconnection and session changes in the same page. Clear them with **Svuota ricevuti**. Closing or reloading the tab discards them.
--  Transfer progress, percentage, and speed are updated in real time in the UI
+- CRC checksums for ZIP downloads run on demand in a Web Worker.
 
 ### 3. Signaling and Network Requirements
 

@@ -84,6 +84,14 @@ progress{display:block;width:100%;height:6px;margin-top:8px}
  #join small{margin-top:10px}#history,#upload{padding:16px}
  .direction{display:none}#history h2{font-size:17px}.file-item{gap:6px}
 }
+#speed{display:block;margin:10px auto 0}
+#result{display:block;font-size:14px;color:var(--muted)}
+#sent-history{max-width:670px;margin:20px auto;padding:18px 22px;text-align:left}
+#history .row button,#sent-history .row button{font-size:14px;color:var(--muted)}
+button:disabled{opacity:.55;cursor:default}
+#manual{border-top:1px solid var(--line)}
+#mode-note{display:block;text-align:center}
+@media(max-width:440px){details .row{font-size:13px}select{max-width:52%}}
 </style>
 </head>
 <body>
@@ -135,23 +143,39 @@ progress{display:block;width:100%;height:6px;margin-top:8px}
    <input type="file" id="fileInput" multiple hidden>
    <small>Puoi anche trascinare qui più file insieme.</small>
   </div>
+  <button id="speed">Test velocità LAN</button>
+  <output id="result" aria-live="polite"></output>
   <details>
    <summary>Impostazioni trasferimento</summary>
    <label class="row">Scarica automaticamente<input type="checkbox" id="auto" checked></label>
-   <label class="row">Dimensione blocchi<select id="chunk-selector">
-    <option value="16384">16 KB</option><option value="262144">256 KB</option>
-    <option value="524288" selected>512 KB</option><option value="1048576">1 MB</option>
+   <label class="row">Modalità di invio<select id="mode">
+    <option value="auto">Auto</option><option value="stable">Stabile</option>
+    <option value="fast">Prestazioni</option><option value="manual">Manuale</option>
    </select></label>
+   <div id="manual" hidden>
+    <label class="row">Dimensione blocchi<select id="chunk-selector">
+     <option value="16384">16 KB</option><option value="65536">64 KB</option>
+     <option value="262144">256 KB</option><option value="524288" selected>512 KB</option><option value="1048576">1 MB</option>
+    </select></label>
+    <label class="row">Buffer di invio (MB)<select id="buffer">
+     <option>1</option><option>2</option><option selected>4</option><option>8</option><option>16</option>
+    </select></label>
+   </div>
+   <small id="mode-note"></small>
   </details>
  </section>
  <section id="history" class="card hidden">
-  <h2>Trasferimenti</h2>
+  <div class="row"><h2>Ricevuti</h2><button id="clear-received">Svuota ricevuti</button></div>
   <div id="receipts" class="hidden">
-   <div class="actions"><button id="zip">Scarica tutti (.zip)</button><button id="clear">Svuota ricevuti</button></div>
+   <div class="actions"><button id="zip">Scarica tutti (.zip)</button></div>
    <small id="hint">Se il download si blocca, usa «Scarica». Salva i file prima di chiudere o ricaricare la scheda.</small>
    <div id="zip-error" role="alert"></div>
   </div>
   <div id="file-list"></div>
+ </section>
+ <section id="sent-history" class="card hidden">
+  <div class="row"><h2>Inviati</h2><button id="clear-sent">Svuota inviati</button></div>
+  <div id="sent-list"></div>
  </section>
  <button id="end" class="hidden">Termina sessione</button>
 </main>
@@ -166,7 +190,7 @@ progress{display:block;width:100%;height:6px;margin-top:8px}
     // Configurazione LAN Only
     const PEER_CONFIG = { iceServers: [], debug: 0 };
 
-    const state = { peer: null, conn: null, chunkSize: 524288 };
+    const state = { peer: null, conn: null };
 
     const els = {
         status: document.getElementById('status-icon'),
@@ -175,9 +199,6 @@ progress{display:block;width:100%;height:6px;margin-top:8px}
         fileList: document.getElementById('file-list'),
         chunkSel: document.getElementById('chunk-selector')
     };
-
-    // Cambio Chunk Size al volo
-    els.chunkSel.addEventListener('change', (e) => state.chunkSize = parseInt(e.target.value));
 
     const byId = id => document.getElementById(id);
     const randomKey = () => Array.from(crypto.getRandomValues(new Uint8Array(16)),
@@ -210,6 +231,7 @@ progress{display:block;width:100%;height:6px;margin-top:8px}
         const p = state.peer;
         state.peer = null;
         drop();
+        abandon();
         p?.destroy();
         pair = { id: newCode(), key: randomKey() };
         message = info;
@@ -236,7 +258,7 @@ progress{display:block;width:100%;height:6px;margin-top:8px}
         if (/^[0-9]{4}$/.test(code)) join(code);
     };
     byId('end').onclick = () => {
-        state.conn?.send({type:'END'});
+        if (state.conn) control(state.conn,{type:'END'});
         setTimeout(() => reset(), 100);
     };
     function invite() {
@@ -268,7 +290,7 @@ progress{display:block;width:100%;height:6px;margin-top:8px}
         });
         peer.on('connection', c => {
             if (peer !== state.peer || pair.target || pending || state.conn) {
-                c.on('open', () => { c.send({type:'BUSY'}); setTimeout(()=>c.close(), 300); });
+                c.on('open', () => { control(c,{type:'BUSY'}); setTimeout(()=>c.close(), 300); });
                 c.on('error', () => c.close());
                 return;
             }
@@ -298,12 +320,12 @@ progress{display:block;width:100%;height:6px;margin-top:8px}
             try { p.reconnect(); } catch {}
             schedule();
         } else if (p.open && pair.target && !state.conn && !pending) {
-            setup(p.connect(pair.target, {reliable:true}));
+            setup(p.connect(pair.target, {reliable:true,serialization:'raw'}));
         }
-        if (state.conn && !probe && state.conn.dataChannel.bufferedAmount === 0) {
+        if (state.conn && !probe && state.conn.dataChannel?.bufferedAmount === 0) {
             const c = state.conn;
-            probe = setTimeout(() => lost(c), 12000);
-            c.send({type:'PING'});
+            probe = setTimeout(() => lost(c), 30000);
+            control(c,{type:'PING'});
         }
     }
     function drop() {
@@ -316,10 +338,7 @@ progress{display:block;width:100%;height:6px;margin-top:8px}
         c?.close();
         lock?.release().catch(()=>{});
         lock = null;
-        for (const [id,s] of Object.entries(streams)) {
-            finalizeUI(s.ui, 'Interrotto · reinvia il file', false);
-            delete streams[id];
-        }
+        pauseTransfers();
     }
     function lost(c) {
         if (c !== state.conn && c !== pending) return;
@@ -338,15 +357,19 @@ progress{display:block;width:100%;height:6px;margin-top:8px}
         c.on('close', () => lost(c));
         c.on('error', () => lost(c));
         c.on('open', () => {
-            if (pending === c && !pair.target) c.send({type:'HELLO', key:pair.key});
+            if (pending === c && !pair.target) control(c,{type:'HELLO', key:pair.key});
         });
         c.on('data', d => {
+            if (typeof d==='string') {
+                try { d=JSON.parse(d); } catch { return lost(c); }
+            }
+            if (!d) return;
             if (state.conn === c) {
                 clearTimeout(probe);
                 probe = null;
-                if (d.type === 'PING') c.send({type:'PONG'});
+                if (d.type === 'PING') control(c,{type:'PONG'});
                 else if (d.type === 'END') reset('Sessione terminata.');
-                else handleData(d);
+                else handleData(d,c);
                 return;
             }
             if (pending !== c) return;
@@ -357,17 +380,17 @@ progress{display:block;width:100%;height:6px;margin-top:8px}
             if (pair.target && d.type === 'HELLO') {
                 if (pair.partner && pair.partner !== d.key) return reset('Sessione scaduta. Ricollega i dispositivi.');
                 c.hostKey = d.key;
-                c.send({type:'JOIN', key:pair.key});
+                control(c,{type:'JOIN', key:pair.key});
                 return;
             }
             if (!pair.target && d.type === 'JOIN' && /^[a-f0-9]{32}$/.test(d.key)) {
                 if (pair.partner && pair.partner !== d.key) {
-                    c.send({type:'BUSY'});
+                    control(c,{type:'BUSY'});
                     setTimeout(()=>lost(c), 200);
                     return;
                 }
                 pair.partner = d.key;
-                c.send({type:'ACCEPT'});
+                control(c,{type:'ACCEPT'});
             } else if (pair.target && d.type === 'ACCEPT' && c.hostKey) {
                 pair.partner = c.hostKey;
                 history.replaceState(null, '', location.pathname);
@@ -376,6 +399,7 @@ progress{display:block;width:100%;height:6px;margin-top:8px}
             clearTimeout(deadline);
             pending = null;
             state.conn = c;
+            continueTransfers();
             message = '';
             render();
             wake();
@@ -391,7 +415,7 @@ progress{display:block;width:100%;height:6px;margin-top:8px}
     document.addEventListener('visibilitychange', resume);
     window.addEventListener('pageshow', resume);
     window.addEventListener('online', resume);
-    setInterval(() => { if (!document.hidden && state.conn) check(); }, 6000);
+    setInterval(() => { if (!document.hidden && (state.conn || pair.partner || state.peer?.disconnected)) check(); }, 6000);
     // --- SENDER ---
     els.fileInput.onchange = () => sendFiles(Array.from(els.fileInput.files));
     const upload = byId('upload');
@@ -402,56 +426,243 @@ progress{display:block;width:100%;height:6px;margin-top:8px}
         upload.classList.remove('over');
         sendFiles(Array.from(e.dataTransfer.files));
     };
-    async function sendFiles(files) {
-        const conn = state.conn;
-        els.fileInput.value = '';
-        if (!conn?.open) return;
-        function ensureConnected() {
-            if (state.conn !== conn || !conn.open) throw new Error('Disconnected');
+    // Raw WebRTC messages are ordered. One active file in each direction
+    // lets binary frames travel without per-frame metadata or serialization.
+    const MB=1024*1024, received=new Map(), queue=[];
+    let incoming=null, lastComplete=null, attempt=0, testActive=false;
+    const mode=byId('mode');
+    mode.onchange=()=>{
+        byId('manual').hidden=mode.value!=='manual';
+        byId('mode-note').textContent={
+            auto:'Blocchi e buffer si adattano alla velocità confermata dal ricevente.',
+            stable:'Blocchi da 16 KB e buffer da 1 MB per reti instabili.',
+            fast:'Blocchi da 1 MB e buffer da 8 MB per reti veloci.',
+            manual:'Le impostazioni si applicano dal prossimo invio. I blocchi sono suddivisi per WebRTC.'
+        }[mode.value];
+    };
+    mode.onchange();
+    function profile(){
+        return ({
+            auto:{chunk:262144,buffer:2*MB,adaptive:true},
+            stable:{chunk:16384,buffer:MB},
+            fast:{chunk:MB,buffer:8*MB},
+            manual:{chunk:+els.chunkSel.value,buffer:+byId('buffer').value*MB}
+        })[mode.value];
+    }
+    byId('clear-sent').onclick=()=>{
+        byId('sent-list').querySelectorAll('.finished').forEach(el=>el.remove());
+        refreshHistory();
+    };
+    function control(c,d){
+        if(c?.open) c.send(JSON.stringify(d));
+    }
+    function controls(){
+        byId('speed').disabled=!!(queue.length || incoming || testActive);
+        els.fileInput.disabled=!state.conn || testActive;
+    }
+    function sendFiles(files){
+        els.fileInput.value='';
+        if(!state.conn || testActive) return;
+        for(const file of files){
+            const ui=createLogUI(file.name,'sending');
+            ui.meta.textContent='In coda';
+            queue.push({file,ui,id:randomKey(),...profile()});
         }
-        for (const file of files) {
-            if (state.conn !== conn) break;
-            const ui = createLogUI(file.name, 'sending');
-            const fileId = Math.random().toString(36).substr(2);
-            const CHUNK = state.chunkSize;
-
-            conn.send({ type: 'HEAD', id: fileId, name: file.name, size: file.size });
-
-            let offset = 0;
-            const startTime = Date.now();
-            const BUFFER_MAX = 8 * 1024 * 1024;
-            const BUFFER_LOW = CHUNK * 2;
-
-            try {
-                while (offset < file.size) {
-                    if (conn.dataChannel.bufferedAmount > BUFFER_MAX) {
-                        ui.meta.innerText = "Attesa rete...";
-                        while (conn.dataChannel.bufferedAmount > BUFFER_LOW) {
-                            await new Promise(r => setTimeout(r, 10));
-                            ensureConnected();
-                        }
+        runNext();
+    }
+    byId('speed').onclick=()=>{
+        if(!state.conn || queue.length || incoming) return;
+        const size=8*MB;
+        byId('result').textContent='Test in invio · 8 MB…';
+        testActive=true;
+        queue.push({id:randomKey(),test:true,file:{name:'Test LAN',size},...profile()});
+        runNext();
+    };
+    function runNext(){
+        const job=queue[0], c=state.conn;
+        controls();
+        if(!job || job.running || !c) return;
+        job.running=true;
+        job.start ||= Date.now();
+        job.ack=0;
+        job.offset=0;
+        job.waiting=true;
+        job.activity=Date.now();
+        control(c,{type:'HEAD',id:job.id,name:job.file.name,size:job.file.size,test:!!job.test});
+    }
+    function finishJob(job,ok){
+        if(job!==queue[0]) return;
+        queue.shift();
+        attempt++;
+        if(job.test){
+            testActive=false;
+            const rate=job.file.size*1000/Math.max(1,Date.now()-job.start);
+            byId('result').textContent=ok ? 'Invio · '+sizeText(rate)+'/s · '+(rate*8/1e6).toFixed(1)+' Mbps' : 'Test interrotto. Riprova.';
+        }else finalizeUI(job.ui,ok?'Inviato · '+sizeText(job.file.size):'Invio non riuscito',ok);
+        runNext();
+    }
+    async function transmit(job,c){
+        const epoch=++attempt;
+        const channel=c.dataChannel;
+        const frame=Math.min(65536,c.peerConnection?.sctp?.maxMessageSize || 65536);
+        const dummy=job.test ? new Uint8Array(MB) : null;
+        const valid=()=>epoch===attempt && state.conn===c && c.open;
+        try{
+            while(job.offset<job.file.size && valid()){
+                const end=Math.min(job.offset+job.chunk,job.file.size);
+                const bytes=dummy ? dummy.subarray(0,end-job.offset) :
+                    new Uint8Array(await job.file.slice(job.offset,end).arrayBuffer());
+                if(!bytes.length) throw Error();
+                for(let i=0;i<bytes.length;i+=frame){
+                    while(valid() && (channel.bufferedAmount>=job.buffer || job.offset-job.ack>=job.buffer*2)){
+                        await new Promise(resolve=>setTimeout(resolve,8));
                     }
-
-                    const chunk = await file.slice(offset, offset + CHUNK).arrayBuffer();
-                    ensureConnected();
-                    conn.send({ type: 'CHUNK', id: fileId, data: chunk });
-                    offset += chunk.byteLength;
-
-                    if (offset % (CHUNK * 5) === 0 || offset >= file.size) updateLogUI(ui, offset, file.size, startTime);
+                    if(!valid()) return;
+                    const part=bytes.subarray(i,i+frame);
+                    channel.send(part);
+                    job.offset+=part.length;
                 }
-                conn.send({ type: 'DONE', id: fileId });
-                finalizeUI(ui, 'Inviato · '+sizeText(file.size), true);
-            } catch (err) { finalizeUI(ui, "Interrotto · reinvia il file", false); break; }
+            }
+            if(valid()) control(c,{type:'DONE',id:job.id});
+        }catch{
+            if(!valid()) return;
+            if(channel.readyState!=='open') return lost(c);
+            control(c,{type:'CANCEL',id:job.id});
+            finishJob(job,false);
         }
     }
-
-    // Keep completed files independent of the current connection.
-    const streams = Object.create(null);
-    const received = new Map();
-    const crcTable = Uint32Array.from({length:256}, (_, n) => {
-        for (let i=0; i<8; i++) n = (n >>> 1) ^ ((n & 1) ? 0xedb88320 : 0);
-        return n;
-    });
+    function pauseTransfers(){
+        attempt++;
+        if(queue[0]?.test) {
+            queue.shift();
+            testActive=false;
+            byId('result').textContent='Test interrotto.';
+        }
+        if(incoming?.test) {
+            incoming=null;
+            byId('result').textContent='Test interrotto.';
+        }
+        if(queue[0]) queue[0].running=false;
+        for(const f of [incoming,queue[0]]) if(f?.ui) f.ui.meta.textContent='In pausa · riconnessione…';
+        controls();
+    }
+    function continueTransfers(){
+        runNext();
+        controls();
+    }
+    function abandon(){
+        for(const f of [...queue,incoming]) if(f?.ui) finalizeUI(f.ui,'Interrotto',false);
+        queue.length=0;
+        incoming=lastComplete=null;
+        testActive=false;
+        byId('result').textContent='';
+        controls();
+    }
+    setInterval(()=>{
+        const job=queue[0];
+        if(state.conn && job?.running && Date.now()-job.activity>60000) lost(state.conn);
+    },5000);
+    function failIncoming(c){
+        const s=incoming;
+        if(!s) return;
+        incoming=null;
+        if(s.ui) finalizeUI(s.ui,'Ricezione interrotta',false);
+        control(c,{type:'FAIL',id:s.id});
+        controls();
+    }
+    function registerReceipt(name,blob,ui){
+        received.set(ui.el,{name,blob,ui});
+        finalizeUI(ui,'Ricevuto · '+sizeText(blob.size),true);
+        ui.button.hidden=false;
+        ui.button.setAttribute('aria-label','Scarica '+name);
+        ui.button.onclick=()=>download(blob,name);
+        refreshHistory();
+        if(byId('auto').checked){
+            try{download(blob,name);}catch{ui.meta.textContent='Ricevuto · scarica manualmente';}
+        }
+    }
+    function handleData(d,c){
+        if(d instanceof ArrayBuffer){
+            const s=incoming;
+            if(!s) return;
+            if(!d.byteLength || s.count+d.byteLength>s.size) return failIncoming(c);
+            try{
+                if(!s.test){
+                    s.chunks.push(d);
+                    s.buffered+=d.byteLength;
+                    if(s.buffered>=8*MB){
+                        s.parts.push(new Blob(s.chunks));
+                        s.chunks=[];
+                        s.buffered=0;
+                    }
+                }
+                s.count+=d.byteLength;
+                if(s.count-s.confirmed>=262144 || s.count===s.size){
+                    control(c,{type:'ACK',id:s.id,count:s.count});
+                    s.confirmed=s.count;
+                }
+                if(s.ui) updateLogUI(s.ui,s.count,s.size,s.start);
+            }catch{failIncoming(c);}
+            return;
+        }
+        if(typeof d.id!=='string') return;
+        if(d.type==='HEAD'){
+            if(d.id===lastComplete) return control(c,{type:'COMPLETE',id:d.id});
+            if(!Number.isSafeInteger(d.size)||d.size<0||typeof d.name!=='string') return;
+            if(incoming && incoming.id!==d.id) failIncoming(c);
+            if(!incoming){
+                const name=d.name.slice(0,255).replace(/[\\/:*?"<>|\x00-\x1f]/g,'_').trim().replace(/[. ]+$/,'') || 'file';
+                incoming={name,id:d.id,size:d.size,test:!!d.test,parts:[],chunks:[],buffered:0,count:0,confirmed:0,start:Date.now(),
+                    ui:d.test?null:createLogUI(name,'receiving')};
+            }
+            controls();
+            control(c,{type:'READY',id:d.id,count:incoming.count});
+            return;
+        }
+        if(d.type==='CANCEL' && d.id===incoming?.id) return failIncoming(c);
+        if(d.type==='DONE' && d.id===incoming?.id){
+            const s=incoming;
+            if(s.count!==s.size) return failIncoming(c);
+            if(!s.test){
+                try{
+                    const {name,ui}=s;
+                    const blob=new Blob([...s.parts,...s.chunks],{type:'application/octet-stream'});
+                    if(blob.size!==s.size) throw Error();
+                    registerReceipt(name,blob,ui);
+                }catch{return failIncoming(c);}
+            }else{
+                byId('result').textContent='Ricezione · '+sizeText(s.size*1000/Math.max(1,Date.now()-s.start))+'/s';
+            }
+            lastComplete=s.id;
+            incoming=null;
+            controls();
+            control(c,{type:'COMPLETE',id:s.id});
+            return;
+        }
+        const job=queue[0];
+        if(!job || job.id!==d.id) return;
+        job.activity=Date.now();
+        if(d.type==='FAIL' || d.type==='COMPLETE') return finishJob(job,d.type==='COMPLETE');
+        if(!Number.isSafeInteger(d.count)||d.count<0||d.count>job.file.size) return;
+        if(d.type==='READY' && job.waiting){
+            job.waiting=false;
+            job.offset=job.ack=job.sample=d.count;
+            if(job.ui) job.ui.meta.textContent=d.count ? 'Ripresa da '+sizeText(d.count) : 'Invio…';
+            job.tick=Date.now();
+            transmit(job,c);
+        }else if(d.type==='ACK' && d.count<=job.offset){
+            job.ack=d.count;
+            if(job.ui) updateLogUI(job.ui,d.count,job.file.size,job.start);
+            const elapsed=Date.now()-job.tick;
+            if(job.adaptive && elapsed>=600){
+                const speed=(job.ack-job.sample)*1000/elapsed;
+                job.buffer=Math.min(8*MB,Math.max(MB,Math.round(speed*0.4)));
+                job.chunk=speed<2*MB?65536:speed<12*MB?262144:MB;
+                job.tick=Date.now();
+                job.sample=job.ack;
+            }
+        }
+    }
     function download(blob, name) {
         const a = document.createElement('a');
         a.href = URL.createObjectURL(blob);
@@ -462,14 +673,15 @@ progress{display:block;width:100%;height:6px;margin-top:8px}
         setTimeout(() => URL.revokeObjectURL(a.href), 60000);
     }
     function refreshHistory() {
+        byId('sent-history').classList.toggle('hidden', !byId('sent-list').childElementCount);
         byId('history').classList.toggle('hidden', !els.fileList.childElementCount);
         byId('receipts').classList.toggle('hidden', !received.size);
         byId('zip').textContent = 'Scarica tutti (.zip) · ' + received.size;
         byId('zip-error').textContent = '';
     }
-    byId('clear').onclick = () => {
+    byId('clear-received').onclick = () => {
         if (!confirm('Rimuovere i file ricevuti da questa scheda? Le copie già scaricate resteranno sul dispositivo.')) return;
-        for (const {ui} of received.values()) ui.el.remove();
+        els.fileList.querySelectorAll('.finished').forEach(el=>el.remove());
         received.clear();
         refreshHistory();
     };
@@ -520,58 +732,56 @@ progress{display:block;width:100%;height:6px;margin-top:8px}
         end.setUint32(16,offset,true);
         return new Blob([...pieces,...directory,end], {type:'application/zip'});
     }
-    byId('zip').onclick = () => {
-        try { download(archive(received.values()), 'SimpleShare.zip'); }
-        catch { byId('zip-error').textContent = 'Archivio troppo grande o memoria insufficiente. Scarica i file singolarmente.'; }
-    };
-    function handleData(d) {
-        if (typeof d.id !== 'string') return;
-        if (d.type === 'HEAD') {
-            if (streams[d.id] || typeof d.name !== 'string' || !Number.isSafeInteger(d.size) || d.size<0) return;
-            const name = d.name.slice(0,255).replace(/[\\/:*?"<>|\x00-\x1f]/g,'_').trim().replace(/[. ]+$/,'') || 'file';
-            const ui = createLogUI(name, 'receiving');
-            streams[d.id] = {name, ui, parts:[], chunks:[], buffered:0, received:0, size:d.size, start:Date.now(), crc:-1};
-            return;
-        }
-        const s = streams[d.id];
-        if (!s) return;
-        try {
-            if (d.type === 'CHUNK') {
-                const bytes = new Uint8Array(d.data);
-                if (!bytes.length || s.received+bytes.length>s.size) throw new Error();
-                let crc = s.crc;
-                for (let i=0; i<bytes.length; i++) crc = crcTable[(crc ^ bytes[i]) & 255] ^ (crc >>> 8);
-                s.crc = crc;
-                s.chunks.push(bytes);
-                s.buffered += bytes.length;
-                if (s.buffered >= 8*1024*1024) {
-                    s.parts.push(new Blob(s.chunks));
-                    s.buffered = 0;
-                    s.chunks = [];
+        // Calculate CRC only on demand, in bounded slices outside the UI thread.
+    function checksumWorker(){
+        const table=Uint32Array.from({length:256},(_,n)=>{
+            for(let i=0;i<8;i++) n=(n>>>1)^((n&1)?0xedb88320:0);
+            return n;
+        });
+        self.onmessage=async({data:files})=>{
+            try{
+                const values=[];
+                for(const blob of files){
+                    let crc=-1;
+                    for(let pos=0;pos<blob.size;pos+=4194304){
+                        const bytes=new Uint8Array(await blob.slice(pos,pos+4194304).arrayBuffer());
+                        for(let i=0;i<bytes.length;i++) crc=table[(crc^bytes[i])&255]^(crc>>>8);
+                    }
+                    values.push(~crc);
                 }
-                s.received += bytes.length;
-                updateLogUI(s.ui,s.received,s.size,s.start);
-            } else if (d.type === 'DONE') {
-                if (s.received !== s.size) throw new Error();
-                const blob = new Blob([...s.parts,...s.chunks], {type:'application/octet-stream'});
-                if (blob.size !== s.size) throw new Error();
-                delete streams[d.id];
-                const {name,ui} = s;
-                received.set(ui.el,{name,blob,ui,crc:~s.crc});
-                finalizeUI(ui,'Ricevuto · '+sizeText(blob.size),true);
-                ui.button.hidden = false;
-                ui.button.setAttribute('aria-label','Scarica '+name);
-                ui.button.onclick = () => download(blob,name);
-                refreshHistory();
-                if (byId('auto').checked) {
-                    try { download(blob,name); } catch { ui.meta.textContent = 'Ricevuto · scarica manualmente'; }
-                }
-            }
-        } catch {
-            delete streams[d.id];
-            finalizeUI(s.ui,'Ricezione non riuscita · richiedi un nuovo invio',false);
-        }
+                self.postMessage(values);
+            }catch{self.postMessage(null);}
+        };
     }
+    async function checksums(files){
+        const missing=files.filter(f=>f.crc===undefined);
+        if(!missing.length) return;
+        const url=URL.createObjectURL(new Blob(['('+checksumWorker.toString()+')()'],{type:'text/javascript'}));
+        let worker;
+        try{
+            worker=new Worker(url);
+            const values=await new Promise((resolve,reject)=>{
+                worker.onerror=reject;
+                worker.onmessage=e=>e.data ? resolve(e.data) : reject(Error());
+                worker.postMessage(missing.map(f=>f.blob));
+            });
+            missing.forEach((f,i)=>f.crc=values[i]);
+        }finally{worker?.terminate(); URL.revokeObjectURL(url);}
+    }
+
+    byId('zip').onclick = async () => {
+        const button=byId('zip');
+        button.disabled=true;
+        const files=[...received.values()];
+        try {
+            if (files.reduce((sum,f)=>sum+f.blob.size,0)>=0xffffffff) throw new RangeError();
+            button.textContent='Preparazione ZIP…';
+            await checksums(files);
+            download(archive(files),'SimpleShare.zip');
+        } catch { byId('zip-error').textContent='ZIP non disponibile. Scarica i file singolarmente.'; }
+        finally {button.disabled=false; button.textContent='Scarica tutti (.zip) · '+received.size;}
+    };
+
     function sizeText(n) {
         return n < 1024 ? n+' B' : n < 1048576 ? (n/1024).toFixed(1)+' KB' : (n/1048576).toFixed(1)+' MB';
     }
@@ -581,17 +791,26 @@ progress{display:block;width:100%;height:6px;margin-top:8px}
         el.querySelector('.direction').textContent = mode==='sending' ? '↑' : '↓';
         el.querySelector('.t-name').textContent = name;
         el.querySelector('progress').setAttribute('aria-label',name);
-        els.fileList.prepend(el);
+        (mode==='sending' ? byId('sent-list') : els.fileList).prepend(el);
         refreshHistory();
         return {el, meta:el.querySelector('.t-meta'), bar:el.querySelector('progress'), button:el.querySelector('button')};
     }
     function updateLogUI(ui,curr,total,start) {
+        const now = Date.now();
+        if (now-ui.last < 250 && curr!==total) return;
+        const avg = curr*1000/Math.max(1,now-start);
+        if (!ui.last || now-ui.last>=600) {
+            ui.rate = ui.last ? (curr-ui.bytes)*1000/(now-ui.last) : avg;
+            ui.last=now;
+            ui.bytes=curr;
+        }
         ui.bar.value = curr/total;
-        ui.meta.textContent = Math.floor(curr/total*100)+'% · '+sizeText(curr)+' · '+sizeText(curr*1000/Math.max(1,Date.now()-start))+'/s';
+        ui.meta.textContent = Math.floor(curr/total*100)+'% · '+sizeText(curr)+' · '+sizeText(ui.rate)+'/s · media '+sizeText(avg)+'/s';
     }
     function finalizeUI(ui,msg,ok) {
         ui.meta.textContent = msg;
         ui.bar.hidden = true;
+        ui.el.classList.add('finished');
         if (!ok) ui.meta.style.color = 'var(--danger)';
     }
     function copyLink() {
